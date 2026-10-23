@@ -11,19 +11,19 @@ import (
 
 type TestPagerDutyClient interface {
 	TriggerIncident(alertTitle, clusterID string) (string, error)
-	GetIncidentID(dedupKey string) (string, error)
-	ResolveIncident(incidentID string) error
+	GetIncidentID(ctx context.Context, dedupKey string) (string, error)
+	ResolveIncident(dedupKey string) error
 }
 type client struct {
 	routingKey string
 	apiClient  *sdk.Client
 }
 
-func NewClient(routingKey string) TestPagerDutyClient {
-	return &client{
-		routingKey: routingKey,
-		apiClient:  sdk.NewClient(routingKey),
-	}
+func NewClient(routingKey string, apiToken string) TestPagerDutyClient {
+	c := &client{routingKey: routingKey}
+	c.apiClient = sdk.NewClient(apiToken)
+
+	return c
 }
 
 // TriggerIncident creates a PagerDuty incident for testing purposes using the given alert title and cluster ID
@@ -50,14 +50,36 @@ func (c *client) TriggerIncident(alertTitle, clusterID string) (string, error) {
 	return resp.DedupKey, nil
 }
 
-func (c *client) GetIncidentID(dedupKey string) (string, error) {
-	// Implementation can be added if needed
-	return "", nil
+// PD creates incidents from events asynchronously, so a lookup right after
+// TriggerIncident can return "no incident found". You may wrap it in Eventually.
+func (c *client) GetIncidentID(ctx context.Context, dedupKey string) (string, error) {
+	if c.apiClient == nil {
+		return "", fmt.Errorf("API token required for GetIncidentID")
+	}
+	if dedupKey == "" {
+		return "", fmt.Errorf("dedupKey must not be empty")
+	}
+	resp, err := c.apiClient.ListIncidentsWithContext(ctx, sdk.ListIncidentsOptions{
+		IncidentKey: dedupKey,
+		Statuses:    []string{"triggered", "acknowledged"},
+	})
+	if err != nil {
+		return "", fmt.Errorf("listing incidents for dedup key %s: %w", dedupKey, err)
+	}
+	if len(resp.Incidents) == 0 {
+		return "", fmt.Errorf("no incident found for dedup key %s", dedupKey)
+	}
+	return resp.Incidents[0].ID, nil
 }
 
-func (c *client) ResolveIncident(incidentID string) error {
-	// Implementation can be added if needed
-	return nil
+func (c *client) ResolveIncident(dedupKey string) error {
+	event := sdk.V2Event{
+		RoutingKey: c.routingKey,
+		Action:     "resolve",
+		DedupKey:   dedupKey,
+	}
+	_, err := sdk.ManageEventWithContext(context.Background(), event)
+	return err
 }
 
 func generateUUID() string {
