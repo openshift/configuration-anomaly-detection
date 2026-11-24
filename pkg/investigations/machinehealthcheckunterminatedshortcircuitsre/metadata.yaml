@@ -11,6 +11,28 @@ rbac:
           resources:
             - "machines"
             - "machinehealthchecks"
+        # Read the machine-controller log to find what the drain is stuck on, per the
+        # "Check if the node is failing to complete drain" step of the KubeNodeUnschedulableSRE SOP
+        - verbs:
+            - "get"
+            - "list"
+          apiGroups:
+            - ""
+          resources:
+            - "pods"
+            - "pods/log"
+    # Read the pull secret to check it still matches OCM when nodes are NotReady: stale registry
+    # credentials stop the kubelet pulling images, which can take a fleet of nodes down at once.
+    - namespace: "openshift-config"
+      rules:
+        - verbs:
+            - "get"
+          apiGroups:
+            - ""
+          resources:
+            - "secrets"
+          resourceNames:
+            - "pull-secret"
   clusterRoleRules:
     - verbs:
         - "get"
@@ -19,4 +41,18 @@ rbac:
         - ""
       resources:
         - "nodes"
+    # Identify the PodDisruptionBudget refusing the eviction the machine-controller log reported.
+    # Both reads are scoped to the one namespace that log named.
+    - verbs:
+        - "get"
+      apiGroups:
+        - ""
+      resources:
+        - "pods"
+    - verbs:
+        - "list"
+      apiGroups:
+        - "policy"
+      resources:
+        - "poddisruptionbudgets"
 customerDataAccess: false
