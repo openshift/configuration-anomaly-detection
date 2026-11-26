@@ -1,8 +1,6 @@
 package micro
 
 import (
-	"fmt"
-
 	sdk "github.com/openshift-online/ocm-sdk-go"
 	"github.com/openshift/configuration-anomaly-detection/pkg/executor"
 	k8sclient "github.com/openshift/configuration-anomaly-detection/pkg/k8s"
@@ -16,10 +14,6 @@ import (
 // Always returns Done: true — both valid and invalid pull secrets are
 // terminal findings (valid → silence, invalid → escalate).
 func PullSecret(k8sClient k8sclient.Client, ocmConn *sdk.Connection, userID, ocmEmail string, notes *notewriter.NoteWriter) (Result, error) {
-	if _, err := pullsecret.GetPullSecret(k8sClient); err != nil {
-		return Result{}, fmt.Errorf("failed to get pull secret: %w", err)
-	}
-
 	emailValidation := pullsecret.ValidateEmail(k8sClient, ocmEmail)
 
 	for _, warning := range emailValidation.Warnings {
