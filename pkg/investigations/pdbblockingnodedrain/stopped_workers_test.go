@@ -92,8 +92,8 @@ func TestStoppedWorkerInAlertedPoolTakesPriorityOverPDB(t *testing.T) {
 			escalations++
 		}
 	}
-	if serviceLogs != 1 || silences != 1 || escalations != 0 {
-		t.Fatalf("expected a customer service log and silence action; got %v", result.Actions)
+	if serviceLogs != 0 || silences != 0 || escalations != 1 {
+		t.Fatalf("expected escalation for actor and customer-notification review, without a service log or silence; got %v", result.Actions)
 	}
 	if !strings.Contains(rb.Resources.Notes.String(), "Stopped Workers: EC2 instance i-0stopped") {
 		t.Fatal("expected stopped-worker evidence in the report")

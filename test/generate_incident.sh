@@ -25,7 +25,7 @@ declare -A alert_mapping=(
 
 # Function to print help message
 print_help() {
-    echo "Usage: $0 <alertname> <clusterid> [cluster_id|firing]"
+    echo "Usage: $0 <alertname> <clusterid> [cluster_id|firing] [nodepool_id]"
     echo "The optional third argument selects how the cluster ID is carried in the payload:"
     echo "  cluster_id (default) - as a dedicated 'cluster_id' custom detail"
     echo "  firing               - only as a label inside the JSON 'firing' custom detail,"
@@ -71,7 +71,7 @@ case "$id_format" in
                labels: {alertname: $alertname, cluster_id: $cluster_id, node_pool_id: $np, service: "srep", severity: "critical"},
                annotations: {message: ("HCP Cluster " + $cluster_id + " nodepool upgrade delay for nodepool id : " + $np)},
                startsAt: $ts}]')
-        custom_details=$(jq -n --arg alertname "$alert_name" --arg firing "$firing" \
+        custom_details=$(jq -n --arg alertname "$alert_name" --argjson firing "$firing" \
             '{alertname: $alertname, firing: $firing, num_firing: "1", num_resolved: "0"}')
         ;;
     *)
