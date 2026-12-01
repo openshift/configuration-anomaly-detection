@@ -9,4 +9,11 @@ rbac:
         - "config.openshift.io"
       resources:
         - clusteroperators
+    - verbs:
+        - "get"
+        - "list"
+      apiGroups:
+        - "monitoring.coreos.com"
+      resources:
+        - prometheuses
 customerDataAccess: false
