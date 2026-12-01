@@ -233,7 +233,7 @@ spec:
         - name: name
           value: buildah
         - name: bundle
-          value: quay.io/konflux-ci/tekton-catalog/task-buildah:0.16.0@sha256:c75db06d37b9954344c62fb1f76b34639cae495673696789de0d480867005522
+          value: quay.io/konflux-ci/tekton-catalog/task-buildah:0.16.1@sha256:496753cd1dfe36350b2f5af28fe35c207b3bf54746f11a83130dbb2e67dfecfd
         - name: kind
           value: task
         resolver: bundles
@@ -575,7 +575,7 @@ spec:
         - name: name
           value: rpms-signature-scan
         - name: bundle
-          value: quay.io/konflux-ci/tekton-catalog/task-rpms-signature-scan:0.2.2@sha256:7517569288cd82d461bd48236089a8682bc2b9a61645302dadaad50960c8c966
+          value: quay.io/konflux-ci/tekton-catalog/task-rpms-signature-scan:0.2.2@sha256:86d08b008db56df1ec944872969f0e61812731ec600f4c997177b491b4cade02
         - name: kind
           value: task
         resolver: bundles
