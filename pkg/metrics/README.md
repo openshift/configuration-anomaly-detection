@@ -6,10 +6,14 @@ CAD pushes to an aggregation gateway, which sums every pushed sample into its ru
 
 ## Must-gather attempts
 
-- `cad_investigate_must_gather_started_total{source,alert_type,product}` - incremented once per attempt, before collection starts, and pushed immediately.
-- `cad_investigate_must_gather_outcome_total{status,reason,source,alert_type,product}` - incremented at most once per attempt; `status` is `success`, `failed` or `skipped`.
+- `cad_investigate_must_gather_started_total{source,alert_type,product}` - incremented once per attempt that enters the collection phase, and pushed immediately.
+- `cad_investigate_must_gather_outcome_total{status,reason,source,alert_type,product,phase}` - incremented at most once per attempt (or pre-collection skip); `status` is `success`, `failed` or `skipped`, and `phase` is `started` or `gate`. Gate skips (no cluster ID, cluster-ID lookup failure, cluster-not-found, transient cluster lookup failure, access-protected, infrastructure, non-AWS, HCP-disabled, dry-run) use `phase="gate"` and do not increment `started`.
+- `cad_investigate_must_gather_failure_notified_total{status,reason,source,alert_type,product}` - the default collector failure behavior: a must-gather-specific PD note. `status` is `noted` or `error`.
+- `cad_investigate_must_gather_lock_failed_total{reason,source,alert_type,product}` - classic-cluster lock acquisition failures. `reason` is `forbidden`, `unauthorized`, `timeout`, `unavailable`, or `other`. These runs skip without collecting.
+- `cad_investigate_must_gather_page_total{reason,source,alert_type,product}` - incremented only when paging is explicitly enabled (`--page-on-failure`) and a page is actually emitted.
+- `cad_investigate_must_gather_page_failed_total{status,reason,source,alert_type,product}` - incremented when an opt-in page was not emitted; `status` is `skipped` for a guard skip or `error` for a PagerDuty failure.
 
-`source` is one of `legacy` (dedicated CreateMustGather alert), `sampled` (entry in another alert's chain) or `manual`; `alert_type` is the originating alert config name. Attempts without an outcome (`started - outcomes`) were OOM-killed, timed out, or are still running. Each retry of the investigation after an infrastructure error is a separate attempt.
+`source` is one of `legacy` (dedicated CreateMustGather alert), `sampled` (the decoupled collector) or `manual`; `alert_type` is the originating alert config name, or `unknown` for unmapped alerts. Attempts that entered collection without a matching started-phase outcome (`started - outcome{phase!="gate"}`; `!=` also matches outcomes recorded before the `phase` label existed) were OOM-killed, timed out, or are still running. Each retry of the investigation after an infrastructure error is a separate attempt.
 
 You can test metrics locally by spawning a aggregation pushgateway container and pushing metrics there.
 

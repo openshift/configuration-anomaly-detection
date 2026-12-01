@@ -82,9 +82,10 @@ type investigationRunner struct {
 }
 
 type ControllerOptions struct {
-	Common CommonConfig
-	Pd     *PagerDutyConfig // nil if not via PD
-	Manual *ManualConfig    // nil if not manual
+	Common              CommonConfig
+	Pd                  *PagerDutyConfig           // nil if not via PD
+	Manual              *ManualConfig              // nil if not manual
+	MustGatherCollector *MustGatherCollectorConfig // nil if not the dedicated must-gather collector
 }
 
 type Dependencies struct {
@@ -219,8 +220,17 @@ func Run(opts ControllerOptions) error {
 // Factory function - determines which controller to create based on options
 func NewController(opts ControllerOptions, deps *Dependencies) (Controller, error) {
 	// Validate that exactly one controller type is specified
-	if (opts.Pd != nil && opts.Manual != nil) ||
-		(opts.Pd == nil && opts.Manual == nil) {
+	controllerTypes := 0
+	if opts.Pd != nil {
+		controllerTypes++
+	}
+	if opts.Manual != nil {
+		controllerTypes++
+	}
+	if opts.MustGatherCollector != nil {
+		controllerTypes++
+	}
+	if controllerTypes != 1 {
 		return nil, fmt.Errorf("must specify exactly one controller type")
 	}
 
@@ -229,26 +239,13 @@ func NewController(opts ControllerOptions, deps *Dependencies) (Controller, erro
 			return nil, fmt.Errorf("invalid webhook config: %w", err)
 		}
 
-		// Load and parse PagerDuty payload (base64-encoded by the interceptor)
-		raw, err := os.ReadFile(opts.Pd.PayloadPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read webhook payload: %w", err)
-		}
-
-		payload, err := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(raw)))
-		if err != nil {
-			return nil, fmt.Errorf("failed to base64-decode webhook payload: %w", err)
-		}
-
-		pdClient, err := pagerduty.GetPDClient(payload)
-		if err != nil {
-			return nil, fmt.Errorf("could not initialize pagerduty client: %w", err)
-		}
-
 		// Shared across the executor, the notifier, and every investigation's
 		// Resources.PdClient, so an escalation issued through any of those
 		// paths de-duplicates against the others.
-		trackedPDClient := newTrackingPDClient(pdClient)
+		trackedPDClient, err := loadPayloadPDClient(opts.Pd.PayloadPath)
+		if err != nil {
+			return nil, err
+		}
 
 		// Initialize logger early (we'll update with cluster ID later)
 		logger := logging.InitLogger(opts.Common.LogLevel, opts.Common.Identifier, "")
@@ -264,6 +261,56 @@ func NewController(opts ControllerOptions, deps *Dependencies) (Controller, erro
 				logger:       logger,
 				dependencies: deps,
 				notifier:     newPDIncidentNotifier(trackedPDClient),
+			},
+		}, nil
+	}
+
+	if opts.MustGatherCollector != nil {
+		if err := opts.MustGatherCollector.Validate(); err != nil {
+			return nil, fmt.Errorf("invalid must-gather collector config: %w", err)
+		}
+
+		trackedPDClient, err := loadPayloadPDClient(opts.MustGatherCollector.PayloadPath)
+		if err != nil {
+			return nil, err
+		}
+
+		logger := logging.InitLogger(opts.Common.LogLevel, opts.Common.Identifier, "")
+		mustGatherConfig := *opts.MustGatherCollector
+		if mustGatherConfig.Source == "" {
+			mustGatherConfig.Source = metrics.MustGatherSourceSampled
+		}
+		if mustGatherConfig.AlertType == "" {
+			mustGatherConfig.AlertType = metrics.MustGatherSourceUnknown
+		}
+
+		var exec executor.Executor
+		var notifier incidentNotifier
+		if mustGatherConfig.DryRun {
+			exec = executor.NewManualExecutor(deps.OCMClient, deps.BackplaneClient, logger)
+			notifier = newNoopIncidentNotifier()
+		} else {
+			exec = executor.NewWebhookExecutor(deps.OCMClient, trackedPDClient, deps.BackplaneClient, logger)
+			notifier = newPDIncidentNotifier(trackedPDClient)
+		}
+
+		return &MustGatherController{
+			config:           opts.Common,
+			mustGatherConfig: mustGatherConfig,
+			pdClient:         trackedPDClient,
+			investigationRunner: investigationRunner{
+				ocmClient:    deps.OCMClient,
+				bpClient:     deps.BackplaneClient,
+				executor:     exec,
+				logger:       logger,
+				dependencies: deps,
+				notifier:     notifier,
+			},
+			newBuilder: func(clusterID, name string, params map[string]string) (investigation.ResourceBuilder, error) {
+				return investigation.NewResourceBuilder(
+					deps.OCMClient, deps.BackplaneClient, clusterID, name,
+					deps.BackplaneURL, params,
+				)
 			},
 		}, nil
 	}
@@ -292,6 +339,26 @@ func NewController(opts ControllerOptions, deps *Dependencies) (Controller, erro
 	}
 
 	return nil, fmt.Errorf("no valid controller configuration provided")
+}
+
+// loadPayloadPDClient loads the base64-encoded PagerDuty webhook payload and
+// returns a tracking client shared by the notifier, executor, and builders.
+func loadPayloadPDClient(payloadPath string) (*trackingPDClient, error) {
+	raw, err := os.ReadFile(payloadPath) // #nosec G304 -- payloadPath is the operator-supplied --payload-path flag
+	if err != nil {
+		return nil, fmt.Errorf("failed to read webhook payload: %w", err)
+	}
+
+	payload, err := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(raw)))
+	if err != nil {
+		return nil, fmt.Errorf("failed to base64-decode webhook payload: %w", err)
+	}
+
+	pdClient, err := pagerduty.GetPDClient(payload)
+	if err != nil {
+		return nil, fmt.Errorf("could not initialize pagerduty client: %w", err)
+	}
+	return newTrackingPDClient(pdClient), nil
 }
 
 // runChain executes a config-defined list of investigations for an alert.

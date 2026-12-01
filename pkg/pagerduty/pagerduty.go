@@ -32,6 +32,10 @@ const (
 	CADEmailAddress = "sd-sre-platform+pagerduty-configuration-anomaly-detection-agent@redhat.com"
 )
 
+// ErrClusterIDNotFound indicates that the incident has no alert with a
+// cluster_id. It is distinct from PagerDuty API failures.
+var ErrClusterIDNotFound = errors.New("could not find a clusterID in the given alerts")
+
 // Client is the interface exposing pagerduty functions
 type Client interface {
 	AddNote(notes string) error
@@ -277,7 +281,7 @@ func (c *SdkClient) RetrieveClusterID() (string, error) {
 		return "", err
 	}
 	if clusterID == "" {
-		return "", errors.New("could not find a clusterID in the given alerts")
+		return "", ErrClusterIDNotFound
 	}
 	c.clusterID = &clusterID
 	return clusterID, nil

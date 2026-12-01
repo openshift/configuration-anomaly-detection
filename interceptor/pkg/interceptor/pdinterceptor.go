@@ -58,8 +58,10 @@ type Organization struct {
 }
 
 type interceptorHandler struct {
-	PDTokens []string
-	cfg      *config.Config
+	PDTokens    []string
+	cfg         *config.Config
+	sampling    samplingConfig
+	getPDClient func([]byte) (pagerduty.Client, error)
 }
 
 func CreateInterceptorHandler(pdTokens []string, configPath string) (http.Handler, error) {
@@ -67,7 +69,14 @@ func CreateInterceptorHandler(pdTokens []string, configPath string) (http.Handle
 	if err != nil {
 		return nil, fmt.Errorf("loading investigation config: %w", err)
 	}
-	return &interceptorHandler{PDTokens: pdTokens, cfg: cfg}, nil
+	return &interceptorHandler{
+		PDTokens: pdTokens,
+		cfg:      cfg,
+		sampling: loadSamplingConfig(),
+		getPDClient: func(payload []byte) (pagerduty.Client, error) {
+			return pagerduty.GetPDClient(payload)
+		},
+	}, nil
 }
 
 func (pdi interceptorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +175,12 @@ func (pdi *interceptorHandler) executeInterceptor(r *http.Request) ([]byte, *htt
 	}
 	logging.Debugf("Interceptor request body is: %s", ireq.Body)
 
-	iresp := pdi.process(ctx, &ireq)
+	var iresp *triggersv1.InterceptorResponse
+	if r.URL.Path == "/sample" {
+		iresp = pdi.processSampling(&ireq)
+	} else {
+		iresp = pdi.process(ctx, &ireq)
+	}
 	logging.Debugf("Interceptor response is: %+v", iresp)
 	respBytes, err := json.Marshal(iresp)
 	if err != nil {

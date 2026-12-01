@@ -22,6 +22,11 @@ import (
 
 //go:generate mockgen --build_flags=--mod=readonly -source $GOFILE -destination ./mock/ocmmock.go -package ocmmock
 
+// ErrClusterNotFound distinguishes an empty OCM search result from a
+// transient OCM/API error. Callers should use errors.Is, since callers such as
+// ResourceBuilder wrap it in ClusterNotFoundError.
+var ErrClusterNotFound = errors.New("cluster not found")
+
 // LimitedSupportReason is the internal representation of a limited support reason
 type LimitedSupportReason struct {
 	Details string
@@ -144,7 +149,7 @@ func (c *SdkClient) GetClusterInfoWithContext(ctx context.Context, identifier st
 		return nil, fmt.Errorf("the provided cluster identifier is ambiguous: %s", identifier)
 	}
 	if resp.Total() == 0 {
-		return nil, fmt.Errorf("no cluster found for %s", identifier)
+		return nil, fmt.Errorf("%w: %s", ErrClusterNotFound, identifier)
 	}
 
 	return resp.Items().Get(0), nil

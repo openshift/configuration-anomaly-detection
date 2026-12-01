@@ -15,7 +15,10 @@ import (
 	"strings"
 	"time"
 
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -42,6 +45,20 @@ const (
 	mustGatherOperatorNamespace     = "openshift-must-gather-operator" // permanent namespace to exclude from checks
 	mustGatherWaitTimeout           = 30 * time.Minute                 // timeout for waiting for existing must-gather namespace to be deleted
 	mustGatherPollInterval          = 60 * time.Second                 // interval for polling namespace existence
+
+	// Classic clusters have no management-cluster namespace wait. Use a
+	// coordination.k8s.io Lease in an existing target-cluster namespace. The
+	// lease is held only while oc adm must-gather runs and is released before
+	// tarball creation/upload; if the holder dies, it expires.
+	// The lease is never renewed, so its duration must exceed the longest
+	// possible holder lifetime: oc's --timeout does not bound the copy phase,
+	// so only the collector PipelineRun timeout (9h) caps it.
+	mustGatherLockNamePrefix    = "cad-must-gather-lock-"
+	mustGatherLockNamespace     = "default"
+	mustGatherLockLeaseDuration = 10 * time.Hour
+	// The target rest.Config has no request timeout, so bound acquisition to
+	// keep a stalled API connection from hanging the run.
+	mustGatherLockAcquireTimeout = 1 * time.Minute
 
 	// SFTP retry configuration; retries transient failures locally to avoid
 	// re-running the must-gather collection due to the outer investigation retry
@@ -79,15 +96,33 @@ const (
 	outcomeReasonTarball              = "tarball"
 	outcomeReasonSftpCredentials      = "sftp_credentials"
 	outcomeReasonSftpUpload           = "sftp_upload"
+	outcomeReasonLockAcquireFailed    = "lock_acquire_failed"
 )
 
 type Investigation struct {
 	Source    string
 	AlertType string
+	// CollectionTimeout is passed to `oc adm must-gather --timeout` when set.
+	// Zero leaves oc's default (10m), which is what the legacy in-chain path
+	// must keep because its PipelineRun is capped at 30m.
+	CollectionTimeout time.Duration
+	// Attempt, when set, is a must-gather attempt already started by the caller.
+	// This lets the dedicated collector record a skipped attempt or a failure
+	// before Run is reachable without double-counting the started metric.
+	Attempt *metrics.MustGatherAttempt
 }
 
 func (c *Investigation) Run(rb investigation.ResourceBuilder) (investigation.InvestigationResult, error) {
 	result := investigation.InvestigationResult{}
+	outcomeStatus, outcomeReason := metrics.MustGatherStatusFailed, outcomeReasonUnknown
+
+	attempt := c.Attempt
+	if attempt != nil {
+		defer func() { attempt.Finish(outcomeStatus, outcomeReason) }()
+		// The collector starts the attempt before the gate; deliver the started
+		// counter before the possibly long collection phase.
+		metrics.Push()
+	}
 
 	r, err := rb.WithNotes().WithOC().WithK8sClient().WithRestConfig().WithManagementOCClient().WithManagementK8sClient().Build()
 	if err != nil {
@@ -99,13 +134,14 @@ func (c *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 		productName = productNameHCP
 	}
 
-	attempt := metrics.StartMustGatherAttempt(c.Source, c.AlertType, productName)
-	outcomeStatus, outcomeReason := metrics.MustGatherStatusFailed, outcomeReasonUnknown
-	defer func() { attempt.Finish(outcomeStatus, outcomeReason) }()
-	// The controller's early push in runChain happens before this point, so push
-	// again to deliver the started counter before collection to record it even if
-	// the must-gather collection doesn't succeed.
-	metrics.Push()
+	if attempt == nil {
+		attempt = metrics.StartMustGatherAttempt(c.Source, c.AlertType, productName)
+		defer func() { attempt.Finish(outcomeStatus, outcomeReason) }()
+		// The controller's early push in runChain happens before this point, so push
+		// again to deliver the started counter before collection to record it even if
+		// the must-gather collection doesn't succeed.
+		metrics.Push()
+	}
 
 	mustGatherResultDir, err := os.MkdirTemp("", mustGatherDirectoryPattern)
 	if err != nil {
@@ -123,21 +159,53 @@ func (c *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 		}
 	}()
 
-	mustGatherCommandFlags := []string{fmt.Sprintf("--dest-dir=%v", mustGatherResultDir), "--since=12h"}
+	var releaseLock func()
+	defer func() {
+		if releaseLock != nil {
+			releaseLock()
+		}
+	}()
+
+	if !r.IsHCP {
+		lockCtx, lockCancel := context.WithTimeout(context.Background(), mustGatherLockAcquireTimeout)
+		release, inProgress, lockErr := acquireClassicMustGatherLock(lockCtx, r.K8sClient, r.Cluster.ID())
+		lockCancel()
+		switch {
+		case lockErr != nil:
+			// Do not collect without the concurrency guard. This is a skip,
+			// not a failure: add an explanatory note but never escalate.
+			// Classify the reason so a persistent RBAC problem is visible in
+			// must_gather_lock_failed_total and can alert the CAD team.
+			source := c.Source
+			if source == "" {
+				source = metrics.MustGatherSourceUnknown
+			}
+			alertType := c.AlertType
+			if alertType == "" {
+				alertType = metrics.MustGatherSourceUnknown
+			}
+			logging.Warnf("Skipping must-gather for cluster %s: could not acquire concurrency lock: %v", r.Cluster.ID(), lockErr)
+			metrics.Inc(metrics.MustGatherLockFailed, lockFailureReason(lockErr), source, alertType, productName)
+			outcomeStatus, outcomeReason, result.Actions = lockAcquireFailureResult(r.Cluster.ID(), lockErr)
+			return result, nil
+		case inProgress:
+			outcomeStatus, outcomeReason = metrics.MustGatherStatusSkipped, outcomeReasonMustGatherInProgress
+			result.Actions = []types.Action{
+				executor.Note(fmt.Sprintf("CAD skipped the must-gather for cluster %s: another must-gather is already running.", r.Cluster.ID())),
+			}
+			return result, nil
+		default:
+			releaseLock = release
+		}
+	}
+
+	mustGatherCommandFlags := buildMustGatherCommandFlags(mustGatherResultDir, c.CollectionTimeout)
 
 	if r.IsHCP {
 		err = waitForMustGatherNamespaceDeletion(context.Background(), r.ManagementK8sClient, mustGatherWaitTimeout, mustGatherPollInterval)
 		if err != nil {
-			if errors.Is(err, errMustGatherInProgress) {
-				outcomeStatus, outcomeReason = metrics.MustGatherStatusSkipped, outcomeReasonMustGatherInProgress
-			} else {
-				outcomeReason = outcomeReasonNamespaceCheck
-			}
 			logging.Errorf("CAD was unable to proceed with must-gather. Error: %v", err)
-			result.Actions = []types.Action{
-				executor.Note(fmt.Sprintf("CAD was unable to proceed with must-gather. Error: %v", err)),
-				executor.Escalate("Failed to access must-gather namespace on management cluster"),
-			}
+			outcomeStatus, outcomeReason, result.Actions = namespaceCheckResult(err)
 			return result, nil
 		}
 
@@ -148,6 +216,12 @@ func (c *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 		err = r.ManagementOCClient.CreateMustGather(mustGatherCommandFlags)
 	} else {
 		err = r.OCClient.CreateMustGather(mustGatherCommandFlags)
+	}
+	// The lock protects the cluster-side gather, not the tarball/upload. Release
+	// it as soon as oc adm must-gather returns, including on failure.
+	if releaseLock != nil {
+		releaseLock()
+		releaseLock = nil
 	}
 	if err != nil {
 		outcomeReason = outcomeReasonCollection
@@ -332,6 +406,160 @@ func filterRelevantAlerts(alerts []amutil.FiringAlert) []amutil.FiringAlert {
 		filtered = append(filtered, a)
 	}
 	return filtered
+}
+
+// acquireClassicMustGatherLock acquires a coordination.k8s.io Lease in an
+// existing target-cluster namespace. It prevents several sampled collectors
+// from running must-gather against the same classic cluster at once, without
+// creating a namespace or colliding with the openshift-must-gather-* prefix
+// used by HCP. A lease held by a dead collector expires after
+// mustGatherLockLeaseDuration.
+func acquireClassicMustGatherLock(ctx context.Context, k8sClient client.Client, clusterID string) (release func(), inProgress bool, err error) {
+	if k8sClient == nil {
+		return nil, false, errors.New("target cluster client unavailable")
+	}
+	if clusterID == "" {
+		return nil, false, errors.New("cluster ID is empty")
+	}
+
+	lockName := mustGatherLockNamePrefix + strings.ToLower(clusterID)
+	holder := os.Getenv("PIPELINE_NAME")
+	if holder == "" {
+		holder = fmt.Sprintf("cad-must-gather-%d", time.Now().UnixNano())
+	}
+	leaseDuration := int32(mustGatherLockLeaseDuration / time.Second)
+	now := metav1.NewMicroTime(time.Now())
+	lock := &coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      lockName,
+			Namespace: mustGatherLockNamespace,
+		},
+		Spec: coordinationv1.LeaseSpec{
+			HolderIdentity:       &holder,
+			LeaseDurationSeconds: &leaseDuration,
+			AcquireTime:          &now,
+			RenewTime:            &now,
+		},
+	}
+
+	for range 2 {
+		err = k8sClient.Create(ctx, lock)
+		if err == nil {
+			return newLeaseLockRelease(k8sClient, lock), false, nil
+		}
+		if !apierrors.IsAlreadyExists(err) {
+			return nil, false, err
+		}
+
+		existing := &coordinationv1.Lease{}
+		if getErr := k8sClient.Get(ctx, client.ObjectKey{Name: lockName, Namespace: mustGatherLockNamespace}, existing); getErr != nil {
+			if apierrors.IsNotFound(getErr) {
+				continue
+			}
+			return nil, false, getErr
+		}
+		if !leaseExpired(existing, time.Now()) {
+			return nil, true, nil
+		}
+
+		// Take over an expired lease with optimistic concurrency.
+		now = metav1.NewMicroTime(time.Now())
+		existing.Spec.HolderIdentity = &holder
+		existing.Spec.LeaseDurationSeconds = &leaseDuration
+		existing.Spec.AcquireTime = &now
+		existing.Spec.RenewTime = &now
+		if updateErr := k8sClient.Update(ctx, existing); updateErr != nil {
+			if apierrors.IsConflict(updateErr) {
+				return nil, true, nil
+			}
+			if apierrors.IsNotFound(updateErr) {
+				continue
+			}
+			return nil, false, updateErr
+		}
+		return newLeaseLockRelease(k8sClient, existing), false, nil
+	}
+	return nil, true, nil
+}
+
+func lockFailureReason(err error) string {
+	switch {
+	case apierrors.IsForbidden(err):
+		return metrics.MustGatherLockReasonForbidden
+	case apierrors.IsUnauthorized(err):
+		return metrics.MustGatherLockReasonUnauthorized
+	case apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), errors.Is(err, context.DeadlineExceeded):
+		return metrics.MustGatherLockReasonTimeout
+	case apierrors.IsServiceUnavailable(err), apierrors.IsTooManyRequests(err), apierrors.IsInternalError(err):
+		return metrics.MustGatherLockReasonUnavailable
+	default:
+		return metrics.MustGatherLockReasonOther
+	}
+}
+
+// lockAcquireFailureResult turns a lock-acquisition error into a skipped
+// attempt with an explanatory note. It deliberately returns no escalation
+// action: a missing concurrency guard must not page or escalate.
+func lockAcquireFailureResult(clusterID string, err error) (status, reason string, actions []types.Action) {
+	return metrics.MustGatherStatusSkipped, outcomeReasonLockAcquireFailed, []types.Action{
+		executor.Note(fmt.Sprintf("CAD skipped the must-gather for cluster %s: could not acquire the concurrency lock: %v", clusterID, err)),
+	}
+}
+
+func leaseExpired(lease *coordinationv1.Lease, now time.Time) bool {
+	if lease.Spec.RenewTime == nil || lease.Spec.LeaseDurationSeconds == nil {
+		return true
+	}
+	expiry := lease.Spec.RenewTime.Add(time.Duration(*lease.Spec.LeaseDurationSeconds) * time.Second)
+	return !now.Before(expiry)
+}
+
+func newLeaseLockRelease(k8sClient client.Client, lease *coordinationv1.Lease) func() {
+	resourceVersion := lease.ResourceVersion
+	return func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		deleteOpts := &client.DeleteOptions{}
+		if resourceVersion != "" {
+			deleteOpts.Preconditions = &metav1.Preconditions{ResourceVersion: &resourceVersion}
+		}
+		if deleteErr := k8sClient.Delete(cleanupCtx, lease, deleteOpts); deleteErr != nil {
+			switch {
+			case apierrors.IsNotFound(deleteErr):
+				return
+			case apierrors.IsConflict(deleteErr):
+				logging.Warnf("Must-gather lock %s/%s was taken over; not deleting the new holder's lease", lease.Namespace, lease.Name)
+			default:
+				logging.Warnf("Failed to release must-gather lock %s/%s: %v", lease.Namespace, lease.Name, deleteErr)
+			}
+		}
+	}
+}
+
+func buildMustGatherCommandFlags(destDir string, collectionTimeout time.Duration) []string {
+	flags := []string{
+		fmt.Sprintf("--dest-dir=%s", destDir),
+		"--since=12h",
+	}
+	if collectionTimeout > 0 {
+		flags = append(flags, fmt.Sprintf("--timeout=%s", collectionTimeout))
+	}
+	return flags
+}
+
+// namespaceCheckResult maps a management-cluster namespace wait error to the
+// attempt outcome and actions. Only the "another must-gather is running"
+// timeout is a skip; any other list/RBAC/network error is a failed collection
+// and must be escalated so the collector can page.
+func namespaceCheckResult(err error) (status, reason string, actions []types.Action) {
+	note := executor.Note(fmt.Sprintf("CAD was unable to proceed with must-gather. Error: %v", err))
+	if errors.Is(err, errMustGatherInProgress) {
+		return metrics.MustGatherStatusSkipped, outcomeReasonMustGatherInProgress, []types.Action{note}
+	}
+	return metrics.MustGatherStatusFailed, outcomeReasonNamespaceCheck, []types.Action{
+		note,
+		executor.Escalate("Failed to access must-gather namespace on management cluster"),
+	}
 }
 
 // waitForMustGatherNamespaceDeletion waits for any existing openshift-must-gather-* namespace to be deleted

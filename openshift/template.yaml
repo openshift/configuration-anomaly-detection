@@ -21,6 +21,14 @@ parameters:
   value: quay.io/redhat_emp1/octosql-etcd:f1c13b27
 - name: CAD_SA_ROLE_ARN
   value: ""
+- name: CAD_MUSTGATHER_SAMPLING_ENABLED
+  value: "false"
+- name: CAD_MUSTGATHER_SAMPLING_RATE
+  value: "0.10"
+- name: CAD_MUSTGATHER_ENABLE_HCP
+  value: "false"
+- name: CAD_MUSTGATHER_PAGE_ON_FAILURE
+  value: "false"
 objects:
 - apiVersion: networking.k8s.io/v1
   kind: NetworkPolicy
@@ -82,6 +90,10 @@ objects:
             value: /config/cad-config.yaml
           - name: CAD_SA_ROLE_ARN
             value: ${CAD_SA_ROLE_ARN}
+          - name: CAD_MUSTGATHER_SAMPLING_ENABLED
+            value: ${CAD_MUSTGATHER_SAMPLING_ENABLED}
+          - name: CAD_MUSTGATHER_SAMPLING_RATE
+            value: ${CAD_MUSTGATHER_SAMPLING_RATE}
           envFrom:
           - secretRef:
               name: cad-pd-token
@@ -161,6 +173,17 @@ objects:
         name: cad-interceptor-service
         namespace: ${NAMESPACE_NAME}
         port: 8080
+- apiVersion: triggers.tekton.dev/v1alpha1
+  kind: Interceptor
+  metadata:
+    name: cad-mustgather-sampling-interceptor
+  spec:
+    clientConfig:
+      service:
+        name: cad-interceptor-service
+        namespace: ${NAMESPACE_NAME}
+        port: 8080
+        path: /sample
 - apiVersion: triggers.tekton.dev/v1beta1
   kind: TriggerBinding
   metadata:
@@ -169,6 +192,16 @@ objects:
     params:
     - name: payload
       value: $(extensions.payload_base64)
+- apiVersion: triggers.tekton.dev/v1beta1
+  kind: TriggerBinding
+  metadata:
+    name: cad-mustgather-trigger
+  spec:
+    params:
+    - name: payload
+      value: $(extensions.payload_base64)
+    - name: alert-type
+      value: $(extensions.mustgather_alert_type)
 - apiVersion: triggers.tekton.dev/v1beta1
   kind: TriggerTemplate
   metadata:
@@ -202,6 +235,46 @@ objects:
           pipelineTaskName: perform-cad-checks
         timeout: 30m
 - apiVersion: triggers.tekton.dev/v1beta1
+  kind: TriggerTemplate
+  metadata:
+    annotations:
+      triggers.tekton.dev/old-escape-quotes: "true"
+    name: cad-mustgather-trigger-template
+  spec:
+    params:
+    - description: The base64-encoded event data.
+      name: payload
+    - default: unknown
+      description: The alert/config name that originated this must-gather.
+      name: alert-type
+    resourcetemplates:
+    - apiVersion: tekton.dev/v1beta1
+      kind: PipelineRun
+      metadata:
+        name: cad-mustgather-$(uid)
+      spec:
+        params:
+        - name: payload
+          value: $(tt.params.payload)
+        - name: alert-type
+          value: $(tt.params.alert-type)
+        pipelineRef:
+          name: cad-mustgather-pipeline
+        serviceAccountName: cad-sa
+        taskRunSpecs:
+        - computeResources:
+            limits:
+              cpu: 500m
+              memory: 2Gi
+              ephemeral-storage: 20Gi
+            requests:
+              cpu: 100m
+              memory: 512Mi
+              ephemeral-storage: 20Gi
+          pipelineTaskName: collect-must-gather
+        # Must stay below mustGatherLockLeaseDuration (10h) in pkg/investigations/mustgather.
+        timeout: 9h
+- apiVersion: triggers.tekton.dev/v1beta1
   kind: Trigger
   metadata:
     name: cad-pipe-listener
@@ -214,6 +287,25 @@ objects:
         name: cad-interceptor
     template:
       ref: cad-check-trigger-template
+- apiVersion: triggers.tekton.dev/v1beta1
+  kind: Trigger
+  metadata:
+    name: cad-mustgather-listener
+  spec:
+    bindings:
+    - ref: cad-mustgather-trigger
+    interceptors:
+    - ref:
+        kind: NamespacedInterceptor
+        name: cad-mustgather-sampling-interceptor
+    - ref:
+        kind: ClusterInterceptor
+        name: cel
+      params:
+      - name: filter
+        value: "extensions.mustgather_sample == 'true'"
+    template:
+      ref: cad-mustgather-trigger-template
 - apiVersion: triggers.tekton.dev/v1beta1
   kind: EventListener
   metadata:
@@ -257,6 +349,7 @@ objects:
                     memory: 64Mi
     triggers:
     - triggerRef: cad-pipe-listener
+    - triggerRef: cad-mustgather-listener
 - apiVersion: tekton.dev/v1beta1
   kind: Pipeline
   metadata:
@@ -275,6 +368,30 @@ objects:
         value: $(context.pipelineRun.name)
       taskRef:
         name: cad-checks
+- apiVersion: tekton.dev/v1beta1
+  kind: Pipeline
+  metadata:
+    name: cad-mustgather-pipeline
+  spec:
+    params:
+    - description: Json string of the event data
+      name: payload
+      type: string
+    - default: unknown
+      description: The alert/config name that originated this must-gather
+      name: alert-type
+      type: string
+    tasks:
+    - name: collect-must-gather
+      params:
+      - name: payload
+        value: $(params.payload)
+      - name: alert-type
+        value: $(params.alert-type)
+      - name: pipeline-name
+        value: $(context.pipelineRun.name)
+      taskRef:
+        name: cad-mustgather
 - apiVersion: tekton.dev/v1beta1
   kind: Pipeline
   metadata:
@@ -450,6 +567,82 @@ objects:
       configMap:
         name: cad-config
         optional: true
+- apiVersion: tekton.dev/v1beta1
+  kind: Task
+  metadata:
+    name: cad-mustgather
+  spec:
+    params:
+    - description: Json string of the event data
+      name: payload
+      type: string
+    - default: unknown
+      description: The alert/config name that originated this must-gather
+      name: alert-type
+      type: string
+    - description: The pipelinerun name
+      name: pipeline-name
+      type: string
+    steps:
+    - args:
+      - |-
+        folder=$(mktemp -d)
+        file=${folder}/payload.b64
+        cat << 'EOF' > $file
+        $(params.payload)
+        EOF
+        PIPELINE_NAME=$(params.pipeline-name) cadctl collect-must-gather --payload-path $file --source sampled --alert-type "$MUSTGATHER_ALERT_TYPE"
+      command:
+      - /bin/bash
+      - -c
+      env:
+      - name: MUSTGATHER_ALERT_TYPE
+        value: $(params.alert-type)
+      - name: CAD_PROMETHEUS_PUSHGATEWAY
+        value: aggregation-pushgateway:9091
+      - name: CAD_MUSTGATHER_ENABLE_HCP
+        value: ${CAD_MUSTGATHER_ENABLE_HCP}
+      - name: CAD_MUSTGATHER_PAGE_ON_FAILURE
+        value: ${CAD_MUSTGATHER_PAGE_ON_FAILURE}
+      - name: CAD_ACM_HCP_MUST_GATHER_IMAGE
+        value: ${CAD_ACM_HCP_MUST_GATHER_IMAGE}
+      - name: LOG_LEVEL
+        value: ${LOG_LEVEL}
+      - name: TMPDIR
+        value: /work
+      envFrom:
+      - secretRef:
+          name: cad-ocm-client-secret
+      - secretRef:
+          name: cad-pd-token
+      - secretRef:
+          name: cad-backplane-secret
+      image: ${REGISTRY_IMG}:${IMAGE_TAG}
+      name: collect-must-gather
+      resources:
+        limits:
+          cpu: 500m
+          memory: 2Gi
+          ephemeral-storage: 20Gi
+        requests:
+          cpu: 100m
+          memory: 512Mi
+          ephemeral-storage: 20Gi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumeMounts:
+      - name: work
+        mountPath: /work
+    volumes:
+    - name: work
+      emptyDir:
+        sizeLimit: 20Gi
 - apiVersion: tekton.dev/v1beta1
   kind: Task
   metadata:

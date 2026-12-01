@@ -231,17 +231,18 @@ func TestFilterRelevantAlerts(t *testing.T) {
 	}
 }
 
-// newFakeClient creates a fake Kubernetes client with the given objects
+// newFakeClient creates a fake Kubernetes client with the given namespaces.
 func newFakeClient(t *testing.T, namespaces ...*corev1.Namespace) client.Client {
 	t.Helper()
-
-	s := scheme.Scheme
-
-	// Convert namespaces to client.Object slice
 	objs := make([]client.Object, len(namespaces))
 	for i, ns := range namespaces {
 		objs[i] = ns
 	}
+	return newFakeClientWithObjects(t, objs...)
+}
 
-	return fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).Build()
+// newFakeClientWithObjects creates a fake Kubernetes client with arbitrary objects.
+func newFakeClientWithObjects(t *testing.T, objs ...client.Object) client.Client {
+	t.Helper()
+	return fake.NewClientBuilder().WithScheme(scheme.Scheme).WithObjects(objs...).Build()
 }
