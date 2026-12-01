@@ -124,15 +124,11 @@ func (i *Investigation) checkStoppedWorkers(ctx context.Context, rb investigatio
 			}
 		}
 
-		stoppedBy := "an unknown principal"
-		if stopEvent.AccessKeyId != nil {
-			stoppedBy = fmt.Sprintf("access key %s", *stopEvent.AccessKeyId)
-		}
 		stoppedAt := "unknown time"
 		if stopEvent.EventTime != nil {
 			stoppedAt = stopEvent.EventTime.UTC().String()
 		}
-		r.Notes.AppendWarning("Stopped Workers: EC2 instance %s for AWSMachine %s in alerted nodepool %s is stopped. Stopped by %s at %s (per CloudTrail).", instanceID, machine.GetName(), poolID, stoppedBy, stoppedAt)
+		r.Notes.AppendWarning("Stopped Workers: EC2 instance %s for AWSMachine %s in alerted nodepool %s is stopped. CloudTrail recorded StopInstances at %s; review the event actor before customer notification.", instanceID, machine.GetName(), poolID, stoppedAt)
 		return true, true
 	}
 	return false, suspected

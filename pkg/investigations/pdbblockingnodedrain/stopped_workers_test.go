@@ -98,8 +98,11 @@ func TestStoppedWorkerInAlertedPoolTakesPriorityOverPDB(t *testing.T) {
 	if !strings.Contains(rb.Resources.Notes.String(), "Stopped Workers: EC2 instance i-0stopped") {
 		t.Fatal("expected stopped-worker evidence in the report")
 	}
-	if !strings.Contains(rb.Resources.Notes.String(), "per CloudTrail") {
+	if !strings.Contains(rb.Resources.Notes.String(), "CloudTrail recorded StopInstances") {
 		t.Fatal("expected CloudTrail attribution in the report")
+	}
+	if strings.Contains(rb.Resources.Notes.String(), "AKIAEXAMPLE") || strings.Contains(rb.Resources.Notes.String(), "access key") {
+		t.Fatal("access key identifiers must not be included in PagerDuty notes or reports")
 	}
 	if strings.Contains(rb.Resources.Notes.String(), "Blocking PDBs") {
 		t.Fatal("PDB checks must not run after a confirmed stopped worker")
