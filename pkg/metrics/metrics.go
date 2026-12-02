@@ -17,6 +17,7 @@ const pushTimeout = 10 * time.Second
 // pushedCollectors are the counters sent to the pushgateway on every Push.
 func pushedCollectors() []*prometheus.CounterVec {
 	return []*prometheus.CounterVec{
+		ActionTaken,
 		Alerts,
 		AlertsFiltered,
 		LimitedSupportSet,
@@ -37,9 +38,10 @@ func pushedCollectors() []*prometheus.CounterVec {
 // The aggregation gateway sums every pushed sample into its running total, so
 // pushing the same in-process counter twice would count it twice. To make
 // repeated Push calls safe (e.g. an early push to survive OOM kills followed by
-// the final push at process exit), the counters are reset after each successful
-// push, so every push only carries the increments since the previous one.
-// On failure the counters are kept so the next push can deliver them.
+// the final push at process exit), the counters and the investigation-duration
+// histogram are reset after each successful push, so every push only carries
+// the increments since the previous one.
+// On failure the metrics are kept so the next push can deliver them.
 func Push() {
 	pushgateway := os.Getenv("CAD_PROMETHEUS_PUSHGATEWAY")
 	if pushgateway == "" {
@@ -52,6 +54,8 @@ func Push() {
 	for _, c := range collectors {
 		promPusher.Collector(c)
 	}
+	// HistogramVec is not a CounterVec, so it is registered beside pushedCollectors.
+	promPusher.Collector(InvestigationDuration)
 	ctx, cancel := context.WithTimeout(context.Background(), pushTimeout)
 	defer cancel()
 	if err := promPusher.AddContext(ctx); err != nil {
@@ -61,6 +65,7 @@ func Push() {
 	for _, c := range collectors {
 		c.Reset()
 	}
+	InvestigationDuration.Reset()
 }
 
 // Inc takes a counterVec and a set of label values and increases by one
@@ -80,6 +85,7 @@ const (
 	mustgatherLabel      = "product"
 	dryRunLabel          = "dry_run"
 	statusLabel          = "status"
+	actionTypeLabel      = "action_type"
 	reasonLabel          = "reason"
 	sourceLabel          = "source"
 )
@@ -132,6 +138,13 @@ var (
 			Name: "servicelog_sent_total",
 			Help: "counts investigations resulting in a sent servicelog",
 		}, []string{alertTypeLabel})
+	// ActionTaken counts every action executed by an investigation, by action type
+	ActionTaken = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: subsystemInvestigate,
+			Name: "action_taken_total",
+			Help: "counts executed actions, labeled by investigation name and action type",
+		}, []string{alertTypeLabel, actionTypeLabel})
 	AlertsFiltered = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace, Subsystem: subsystemInvestigate,
@@ -188,4 +201,12 @@ var (
 			Name: "manual_completed_total",
 			Help: "counts manually triggered investigation completions by name, status, and dry-run mode",
 		}, []string{alertTypeLabel, statusLabel, dryRunLabel})
+	// InvestigationDuration measures how long each investigation's Run takes, by investigation name
+	InvestigationDuration = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: namespace, Subsystem: subsystemInvestigate,
+			Name:    "duration_seconds",
+			Help:    "duration of each investigation execution in seconds, by investigation name",
+			Buckets: []float64{0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600},
+		}, []string{alertTypeLabel})
 )

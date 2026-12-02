@@ -42,6 +42,7 @@ func resetAll() {
 	for _, c := range pushedCollectors() {
 		c.Reset()
 	}
+	InvestigationDuration.Reset()
 }
 
 func TestMustGatherAttempt_EmitsOncePerAttempt(t *testing.T) {
@@ -170,4 +171,23 @@ func TestPush_KeepsCountersWhenPushFails(t *testing.T) {
 	gw.setStatus(http.StatusOK)
 	Push()
 	assert.Empty(t, samples(t, Alerts))
+}
+
+func TestPush_PushesInvestigationDurationOnce(t *testing.T) {
+	resetAll()
+	t.Cleanup(resetAll)
+
+	gw := &fakeGateway{status: http.StatusOK}
+	srv := httptest.NewServer(gw)
+	defer srv.Close()
+	t.Setenv("CAD_PROMETHEUS_PUSHGATEWAY", srv.URL)
+
+	InvestigationDuration.WithLabelValues("chgm").Observe(0.1)
+	Push()
+	Push()
+
+	series := `cad_investigate_duration_seconds_count{alert_type="chgm"} 1`
+	require.Len(t, gw.bodies, 2)
+	assert.Contains(t, gw.bodies[0], series)
+	assert.NotContains(t, gw.bodies[1], "cad_investigate_duration_seconds")
 }
