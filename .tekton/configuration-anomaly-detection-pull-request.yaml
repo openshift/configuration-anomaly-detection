@@ -369,7 +369,7 @@ spec:
         - name: name
           value: sast-snyk-check
         - name: bundle
-          value: quay.io/konflux-ci/tekton-catalog/task-sast-snyk-check:0.5.1@sha256:7909d2fe59e3e789d007a56fd37c18c7c4b48ec3d1489187b44448f19967cbbe
+          value: quay.io/konflux-ci/tekton-catalog/task-sast-snyk-check:0.5.2@sha256:63f6839d0b6edf107898b2265f8d992d85e184f8b2a5e3762d14686e218bd5b1
         - name: kind
           value: task
         resolver: bundles
@@ -485,7 +485,7 @@ spec:
         - name: name
           value: sast-shell-check
         - name: bundle
-          value: quay.io/konflux-ci/tekton-catalog/task-sast-shell-check:0.1.2@sha256:c3e92626552242746007ef0e5a7f760aca4d933a08ca06c6584456e24e1384cf
+          value: quay.io/konflux-ci/tekton-catalog/task-sast-shell-check:0.1.3@sha256:e406b2611927d141112e4851df78ac13b41f88306abeb3af092d3b101ec3bc80
         - name: kind
           value: task
         resolver: bundles
@@ -512,7 +512,7 @@ spec:
         - name: name
           value: sast-unicode-check
         - name: bundle
-          value: quay.io/konflux-ci/tekton-catalog/task-sast-unicode-check:0.4.2@sha256:0909fdad70dbb3be004d45baca692741134efd508e645cddb410b542ad0a0ff3
+          value: quay.io/konflux-ci/tekton-catalog/task-sast-unicode-check:0.4.3@sha256:00ef48f440ba0dee8c93fe85426dc83624b6fc297f6426493242ce19471eaa89
         - name: kind
           value: task
         resolver: bundles
