@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/openshift/configuration-anomaly-detection/interceptor/pkg/interceptor"
+	"github.com/openshift/configuration-anomaly-detection/interceptor/pkg/webview"
 	"github.com/openshift/configuration-anomaly-detection/pkg/logging"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"knative.dev/pkg/signals"
@@ -56,6 +57,11 @@ func main() {
 	mux.Handle("/", handler)
 	mux.HandleFunc("/ready", readinessHandler)
 	mux.Handle("/metrics", promhttp.HandlerFor(metrics.Registry, promhttp.HandlerOpts{Registry: metrics.Registry}))
+	if wv := createWebviewHandler(); wv != nil {
+		mux.Handle("/cadview", wv)
+		mux.Handle("/cadview/", wv)
+		logger.Infof("CAD webview enabled on /cadview")
+	}
 
 	srv := &http.Server{
 		Addr: fmt.Sprintf(":%d", HTTPPort),
@@ -97,6 +103,31 @@ func main() {
 
 func readinessHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
+}
+
+func createWebviewHandler() http.Handler {
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("CAD_WEBVIEW_ENABLED")), "true") {
+		return nil
+	}
+
+	var fetcher webview.Fetcher
+	if fixturesDir := strings.TrimSpace(os.Getenv("CAD_WEBVIEW_FIXTURES")); fixturesDir != "" {
+		fetcher = &webview.FixtureFetcher{Dir: fixturesDir}
+	} else if pdToken := strings.TrimSpace(os.Getenv("CAD_PD_TOKEN")); pdToken != "" {
+		fetcher = webview.NewPagerDutyFetcher(
+			pdToken,
+			os.Getenv("CAD_PD_EMAIL"),
+			os.Getenv("CAD_PD_API_URL"),
+			os.Getenv("CAD_PD_SERVICE_ID"),
+		)
+	} else {
+		return nil
+	}
+
+	return webview.NewHandler(webview.Config{
+		Fetcher:        fetcher,
+		GrafanaBaseURL: os.Getenv("CAD_WEBVIEW_GRAFANA_URL"),
+	})
 }
 
 func loadPDSignatures() ([]string, error) {

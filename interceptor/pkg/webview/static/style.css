@@ -1,0 +1,407 @@
+:root {
+  --pf-bg: #f0f0f0;
+  --pf-surface: #ffffff;
+  --pf-masthead: #151515;
+  --pf-border: #d2d2d2;
+  --pf-border-subtle: #e5e5e5;
+  --pf-text: #151515;
+  --pf-muted: #6a6e73;
+  --pf-blue: #0066cc;
+  --pf-blue-hover: #004080;
+  --pf-red: #ee0000;
+  --pf-ok-bg: #f3faf2;
+  --pf-ok-border: #3e8635;
+  --pf-ok-text: #1e4f18;
+  --pf-warn-bg: #fdf7e7;
+  --pf-warn-border: #f0ab00;
+  --pf-warn-text: #795600;
+  --pf-info-bg: #e7f1fa;
+  --pf-info-border: #2b9af3;
+  --pf-info-text: #002952;
+  --pf-chip-bg: #f5f5f5;
+  --pf-row-hover: #f5f5f5;
+  --pf-code-bg: #f5f5f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --pf-bg: #1b1d21;
+    --pf-surface: #212427;
+    --pf-masthead: #0f1214;
+    --pf-border: #444548;
+    --pf-border-subtle: #2e3136;
+    --pf-text: #e0e0e0;
+    --pf-muted: #aaabac;
+    --pf-blue: #73bcf7;
+    --pf-blue-hover: #bee1f4;
+    --pf-ok-bg: #162916;
+    --pf-ok-border: #3e8635;
+    --pf-ok-text: #95d58e;
+    --pf-warn-bg: #332707;
+    --pf-warn-border: #f0ab00;
+    --pf-warn-text: #f5c12e;
+    --pf-info-bg: #112438;
+    --pf-info-border: #2b9af3;
+    --pf-info-text: #73bcf7;
+    --pf-chip-bg: #2b2e33;
+    --pf-row-hover: #292c31;
+    --pf-code-bg: #15171a;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Red Hat Text", "Overpass", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--pf-bg);
+  color: var(--pf-text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.pf-masthead {
+  background: var(--pf-masthead);
+  color: #ffffff;
+  height: 56px;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #2b2e33;
+}
+.pf-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: #ffffff;
+  font-family: "Red Hat Display", "Red Hat Text", sans-serif;
+  font-weight: 600;
+  font-size: 16px;
+}
+.pf-brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--pf-red);
+  display: inline-block;
+}
+.pf-brand-sub {
+  color: #aaabac;
+  font-weight: 400;
+  font-size: 13px;
+  border-left: 1px solid #444548;
+  padding-left: 10px;
+}
+.pf-masthead-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+  color: #aaabac;
+}
+.pf-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.pf-breadcrumb-bar {
+  background: var(--pf-surface);
+  border-bottom: 1px solid var(--pf-border-subtle);
+  padding: 10px 24px;
+  font-size: 13px;
+}
+.pf-breadcrumb-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--pf-muted);
+}
+.pf-breadcrumb-inner a { color: var(--pf-blue); text-decoration: none; }
+.pf-breadcrumb-inner a:hover { text-decoration: underline; }
+.pf-page-header {
+  background: var(--pf-surface);
+  border-bottom: 1px solid var(--pf-border);
+  padding: 20px 24px 0 24px;
+}
+.pf-page-header-pad { padding-bottom: 20px; }
+.pf-page-header-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+}
+.pf-header-flex {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+h1 {
+  margin: 6px 0 0 0;
+  font-family: "Red Hat Display", "Red Hat Text", sans-serif;
+  font-size: 22px;
+  font-weight: 500;
+}
+h2 {
+  margin: 0 0 14px 0;
+  font-family: "Red Hat Display", "Red Hat Text", sans-serif;
+  font-size: 16px;
+  font-weight: 600;
+}
+h3 { margin: 0 0 4px 0; font-size: 14px; font-weight: 600; }
+.pf-subtitle { margin: 4px 0 0 0; color: var(--pf-muted); font-size: 13px; }
+.pf-main {
+  max-width: 1280px;
+  margin: 24px auto;
+  padding: 0 24px;
+}
+.pf-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.pf-kpi {
+  background: var(--pf-surface);
+  border: 1px solid var(--pf-border);
+  padding: 16px 18px;
+  box-shadow: 0 1px 2px rgba(3, 3, 3, 0.06);
+}
+.pf-kpi-label {
+  font-size: 12px;
+  color: var(--pf-muted);
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.pf-kpi-value {
+  font-family: "Red Hat Display", "Red Hat Text", sans-serif;
+  font-size: 26px;
+  font-weight: 600;
+  margin-top: 4px;
+}
+.pf-kpi-sub {
+  font-size: 12px;
+  color: var(--pf-muted);
+  margin-top: 2px;
+  word-break: break-word;
+}
+.pf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--pf-border);
+  background: var(--pf-surface);
+}
+.pf-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pf-input {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--pf-border);
+  border-bottom-color: var(--pf-muted);
+  border-radius: 3px;
+  background: var(--pf-surface);
+  color: var(--pf-text);
+  font-size: 14px;
+  min-width: 260px;
+}
+.pf-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 3px;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  border: 1px solid var(--pf-blue);
+  color: var(--pf-blue);
+  background: transparent;
+  cursor: pointer;
+}
+.pf-btn:hover { background: var(--pf-info-bg); }
+.pf-btn-primary {
+  background: var(--pf-blue);
+  color: #ffffff;
+  border-color: var(--pf-blue);
+}
+.pf-btn-primary:hover { background: var(--pf-blue-hover); border-color: var(--pf-blue-hover); }
+.pf-btn-sm { height: 26px; padding: 0 8px; font-size: 12px; }
+.pf-chip {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 16px;
+  border: 1px solid var(--pf-border);
+  background: var(--pf-chip-bg);
+  color: var(--pf-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pf-chip.active {
+  background: var(--pf-blue);
+  border-color: var(--pf-blue);
+  color: #ffffff;
+}
+.pf-tabs {
+  display: flex;
+  gap: 4px;
+  margin-top: 16px;
+  border-bottom: 1px solid transparent;
+}
+.pf-tab {
+  padding: 10px 16px;
+  background: transparent;
+  border: none;
+  border-bottom: 3px solid transparent;
+  color: var(--pf-muted);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pf-tab:hover { color: var(--pf-text); }
+.pf-tab.active {
+  color: var(--pf-blue);
+  border-bottom-color: var(--pf-blue);
+}
+.pf-tab-panel { display: none; }
+.pf-tab-panel.active { display: block; }
+.pf-card {
+  background: var(--pf-surface);
+  border: 1px solid var(--pf-border);
+  box-shadow: 0 1px 2px rgba(3, 3, 3, 0.08);
+  padding: 20px 24px;
+  margin-bottom: 20px;
+}
+.pf-card-flush { padding: 0; }
+.pf-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2.3fr) minmax(280px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .pf-grid { grid-template-columns: 1fr; }
+}
+table { width: 100%; border-collapse: collapse; }
+th, td {
+  text-align: left;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--pf-border-subtle);
+  vertical-align: middle;
+}
+th {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pf-text);
+  border-bottom: 1px solid var(--pf-border);
+}
+tbody tr:hover { background: var(--pf-row-hover); }
+tbody tr:last-child td { border-bottom: none; }
+.mono { font-family: "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+a.pf-link { color: var(--pf-blue); text-decoration: none; font-weight: 500; }
+a.pf-link:hover { text-decoration: underline; }
+.pf-labels { display: flex; flex-wrap: wrap; gap: 8px; }
+.pf-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 16px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid var(--pf-border);
+  background: var(--pf-chip-bg);
+  text-transform: capitalize;
+}
+.pf-label-triggered {
+  background: var(--pf-warn-bg);
+  border-color: var(--pf-warn-border);
+  color: var(--pf-warn-text);
+}
+.pf-label-resolved {
+  background: var(--pf-ok-bg);
+  border-color: var(--pf-ok-border);
+  color: var(--pf-ok-text);
+}
+.pf-label-acknowledged {
+  background: var(--pf-info-bg);
+  border-color: var(--pf-info-border);
+  color: var(--pf-info-text);
+}
+.pf-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.pf-banner {
+  border-top: 2px solid var(--pf-border);
+  border-left: 4px solid var(--pf-border);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.section-item {
+  border-top: 2px solid var(--pf-border);
+  border-right: 1px solid var(--pf-border-subtle);
+  border-bottom: 1px solid var(--pf-border-subtle);
+  border-left: 4px solid var(--pf-border);
+  background: var(--pf-surface);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  font-size: 14px;
+  word-break: break-word;
+}
+.section-success, .pf-banner-success { border-top-color: var(--pf-ok-border); border-left-color: var(--pf-ok-border); background: var(--pf-ok-bg); }
+.section-warning, .pf-banner-warning { border-top-color: var(--pf-warn-border); border-left-color: var(--pf-warn-border); background: var(--pf-warn-bg); }
+.section-automation, .pf-banner-automation { border-top-color: var(--pf-info-border); border-left-color: var(--pf-info-border); background: var(--pf-info-bg); }
+.note-meta { font-size: 12px; color: var(--pf-muted); margin-bottom: 12px; }
+.pf-dl { margin: 0; }
+.pf-dl dt { font-size: 12px; font-weight: 600; color: var(--pf-muted); margin-top: 12px; }
+.pf-dl dt:first-child { margin-top: 0; }
+.pf-dl dd {
+  margin: 4px 0 0 0;
+  font-family: "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  word-break: break-all;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cmd-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--pf-border-subtle);
+  background: var(--pf-code-bg);
+  margin-bottom: 10px;
+}
+.cmd-label { font-size: 12px; color: var(--pf-muted); margin-bottom: 4px; }
+pre {
+  background: var(--pf-code-bg);
+  border: 1px solid var(--pf-border-subtle);
+  padding: 12px;
+  overflow-x: auto;
+  font-family: "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.pf-empty { padding: 24px; color: var(--pf-muted); margin: 0; }
+.pf-error-card {
+  max-width: 640px;
+  margin: 40px auto;
+  text-align: center;
+  padding: 36px 28px;
+}
+.pf-center { justify-content: center; }
+.pf-mb-12 { margin-bottom: 12px; }
+.pf-mb-20 { margin-bottom: 20px; }
+.hidden { display: none !important; }

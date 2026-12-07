@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CAD View · OpenShift SRE</title>
+  <link rel="stylesheet" href="/cadview/static/style.css">
+</head>
+<body>
+  <header class="pf-masthead">
+    <a class="pf-brand" href="/cadview">
+      <span class="pf-brand-dot" aria-hidden="true"></span>
+      <span>Red Hat OpenShift</span>
+      <span class="pf-brand-sub">CAD View</span>
+    </a>
+    <div class="pf-masthead-right">
+      <label class="pf-toggle" title="Refresh list every 60s while this tab is visible">
+        <input id="cad-auto-refresh" type="checkbox"> Auto-refresh (60s)
+      </label>
+      <span class="mono">Read-Only Triage</span>
+    </div>
+  </header>
+
+  <section class="pf-page-header pf-page-header-pad">
+    <div class="pf-page-header-inner pf-header-flex">
+      <div>
+        <h1>PagerDuty Incidents</h1>
+        <p class="pf-subtitle">Recent CAD incidents with parsed investigation notes and cluster context</p>
+      </div>
+      <form class="pf-toolbar-group" method="get" action="/cadview">
+        <input class="pf-input" type="text" name="id" list="cad-incident-suggestions" autocomplete="off" placeholder="Jump to Incident ID (e.g. Q3I6J1GGEZHYS9)" aria-label="Jump to Incident ID">
+        <datalist id="cad-incident-suggestions">
+          {{range .Incidents}}
+          <option value="{{.ID}}">{{.ID}} — {{.Title}}</option>
+          {{end}}
+        </datalist>
+        <button class="pf-btn pf-btn-primary" type="submit">Open Incident</button>
+      </form>
+    </div>
+  </section>
+
+  <main class="pf-main">
+    <div class="pf-kpi-grid">
+      <div class="pf-kpi">
+        <div class="pf-kpi-label">Triggered</div>
+        <div class="pf-kpi-value">{{.TriggeredCount}}</div>
+        <div class="pf-kpi-sub">of {{.TotalCount}} recent incidents</div>
+      </div>
+      <div class="pf-kpi">
+        <div class="pf-kpi-label">Acknowledged</div>
+        <div class="pf-kpi-value">{{.AcknowledgedCount}}</div>
+        <div class="pf-kpi-sub">in progress</div>
+      </div>
+      <div class="pf-kpi">
+        <div class="pf-kpi-label">Resolved</div>
+        <div class="pf-kpi-value">{{.ResolvedCount}}</div>
+        <div class="pf-kpi-sub">cleared</div>
+      </div>
+      <div class="pf-kpi">
+        <div class="pf-kpi-label">Top Firing Alert</div>
+        <div class="pf-kpi-value">{{if .TopAlertCount}}{{.TopAlertCount}}{{else}}—{{end}}</div>
+        <div class="pf-kpi-sub mono">{{if .TopAlert}}{{.TopAlert}}{{else}}No data{{end}}</div>
+      </div>
+    </div>
+
+    <div class="pf-card pf-card-flush">
+      <div class="pf-toolbar">
+        <div class="pf-toolbar-group">
+          <input id="cad-filter-input" class="pf-input" type="text" placeholder="Filter by ID, alert, cluster, service (press /)" aria-label="Filter incidents">
+          <button type="button" class="pf-chip active" data-status="all">All</button>
+          <button type="button" class="pf-chip" data-status="triggered">Triggered</button>
+          <button type="button" class="pf-chip" data-status="acknowledged">Acknowledged</button>
+          <button type="button" class="pf-chip" data-status="resolved">Resolved</button>
+        </div>
+        <div class="pf-toolbar-group">
+          <label class="pf-toggle">
+            <input id="cad-hide-e2e" type="checkbox"> Hide E2E
+          </label>
+          <span id="cad-visible-count" class="pf-subtitle"></span>
+        </div>
+      </div>
+
+      {{if .Incidents}}
+      <table>
+        <thead>
+          <tr>
+            <th>Incident ID</th>
+            <th>Alert</th>
+            <th>Service</th>
+            <th>Cluster ID</th>
+            <th>Status</th>
+            <th>Created</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Incidents}}
+          <tr data-status="{{.Status}}" data-e2e="{{.IsE2E}}" data-search="{{.ID}} {{.Title}} {{.Service}} {{.ClusterID}}">
+            <td class="mono"><a class="pf-link" href="/cadview/incidents/{{.ID}}">{{.ID}}</a></td>
+            <td><a class="pf-link" href="/cadview/incidents/{{.ID}}">{{.Title}}</a></td>
+            <td>{{.Service}}</td>
+            <td class="mono">{{if .ClusterID}}{{.ClusterID}}{{else}}—{{end}}</td>
+            <td><span class="pf-label pf-label-{{.Status}}">{{.Status}}</span></td>
+            <td class="mono" data-iso-time="{{.CreatedAt}}">{{.CreatedAt}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+      {{else}}
+      <p class="pf-empty">No incidents available.</p>
+      {{end}}
+    </div>
+  </main>
+
+  <script src="/cadview/static/app.js"></script>
+</body>
+</html>
