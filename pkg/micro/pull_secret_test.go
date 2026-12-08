@@ -2,7 +2,7 @@ package micro_test
 
 import (
 	"encoding/json"
-	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 
@@ -16,12 +16,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func pullSecretScheme() *runtime.Scheme {
 	s := runtime.NewScheme()
-	_ = corev1.AddToScheme(s)
+	utilruntime.Must(corev1.AddToScheme(s))
 	return s
 }
 
@@ -34,7 +35,8 @@ func createPullSecret(email string) *corev1.Secret {
 			},
 		},
 	}
-	data, _ := json.Marshal(dockerConfig)
+	data, err := json.Marshal(dockerConfig)
+	Expect(err).NotTo(HaveOccurred())
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "pull-secret",
@@ -47,13 +49,27 @@ func createPullSecret(email string) *corev1.Secret {
 	}
 }
 
-func testOCMConnection(serverURL string) *sdk.Connection {
+// testOCMConnection starts a fake OCM server returning an empty registry
+// credential list and returns a connection to it. Both are cleaned up
+// automatically when the spec ends.
+func testOCMConnection() *sdk.Connection {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := io.WriteString(w, `{"kind":"RegistryCredentialList","items":[],"page":1,"size":0,"total":0}`); err != nil {
+			GinkgoWriter.Printf("failed to write fake OCM response: %v\n", err)
+		}
+	}))
+	DeferCleanup(server.Close)
+
 	conn, err := sdk.NewConnectionBuilder().
-		URL(serverURL).
+		URL(server.URL).
 		Tokens("fake-token").
 		Insecure(true).
 		Build()
 	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() {
+		Expect(conn.Close()).To(Succeed())
+	})
 	return conn
 }
 
@@ -76,16 +92,9 @@ var _ = Describe("PullSecret", func() {
 
 	When("pull secret email matches OCM email", func() {
 		It("should return Done with Escalate and note email match", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, `{"kind":"RegistryCredentialList","items":[],"page":1,"size":0,"total":0}`)
-			}))
-			defer server.Close()
-
 			secret := createPullSecret("test@example.com")
 			k8sClient := fake.NewClientBuilder().WithScheme(pullSecretScheme()).WithObjects(secret).Build()
-			conn := testOCMConnection(server.URL)
-			defer conn.Close()
+			conn := testOCMConnection()
 
 			result, err := micro.PullSecret(k8sClient, conn, "user-1", "test@example.com", notes)
 			Expect(err).NotTo(HaveOccurred())
@@ -97,16 +106,9 @@ var _ = Describe("PullSecret", func() {
 
 	When("pull secret email does not match OCM email", func() {
 		It("should return Done with Escalate indicating pull secret issue", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, `{"kind":"RegistryCredentialList","items":[],"page":1,"size":0,"total":0}`)
-			}))
-			defer server.Close()
-
 			secret := createPullSecret("wrong@example.com")
 			k8sClient := fake.NewClientBuilder().WithScheme(pullSecretScheme()).WithObjects(secret).Build()
-			conn := testOCMConnection(server.URL)
-			defer conn.Close()
+			conn := testOCMConnection()
 
 			result, err := micro.PullSecret(k8sClient, conn, "user-1", "test@example.com", notes)
 			Expect(err).NotTo(HaveOccurred())
@@ -118,12 +120,6 @@ var _ = Describe("PullSecret", func() {
 
 	When("pull secret has empty dockerconfigjson", func() {
 		It("should return Done with Escalate indicating pull secret issue", func() {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, `{"kind":"RegistryCredentialList","items":[],"page":1,"size":0,"total":0}`)
-			}))
-			defer server.Close()
-
 			secret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "pull-secret",
@@ -135,8 +131,7 @@ var _ = Describe("PullSecret", func() {
 				},
 			}
 			k8sClient := fake.NewClientBuilder().WithScheme(pullSecretScheme()).WithObjects(secret).Build()
-			conn := testOCMConnection(server.URL)
-			defer conn.Close()
+			conn := testOCMConnection()
 
 			result, err := micro.PullSecret(k8sClient, conn, "user-1", "test@example.com", notes)
 			Expect(err).NotTo(HaveOccurred())

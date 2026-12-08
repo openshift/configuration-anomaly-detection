@@ -3,7 +3,7 @@
 // Functions follow two conventions:
 //   - Pure checks (Check* prefix): no external calls, deterministic.
 //     They inspect already-fetched data and return a result with actions.
-//   - Fetching functions (noun phrases like ClusterCreator, PullSecret):
+//   - Fetching functions (noun phrases like ClusterOwner, PullSecret):
 //     make external calls (OCM, K8s) and return a result or error.
 package micro
 

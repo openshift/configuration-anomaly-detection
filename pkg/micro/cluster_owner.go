@@ -7,9 +7,10 @@ import (
 	"github.com/openshift/configuration-anomaly-detection/pkg/ocm"
 )
 
-// ClusterCreator fetches the cluster owner's OCM account. The returned
-// account can be passed to CheckBan for ban-status inspection.
-func ClusterCreator(ocmClient ocm.Client, cluster *cmv1.Cluster, notes *notewriter.NoteWriter) (DataResult[*amv1.Account], error) {
+// ClusterOwner fetches the cluster owner's OCM account (OCM calls this the
+// subscription creator). The returned account can be passed to CheckBan for
+// ban-status inspection.
+func ClusterOwner(ocmClient ocm.Client, cluster *cmv1.Cluster, notes *notewriter.NoteWriter) (DataResult[*amv1.Account], error) {
 	user, err := ocmClient.GetCreatorFromCluster(cluster)
 	if err != nil {
 		return DataResult[*amv1.Account]{}, err

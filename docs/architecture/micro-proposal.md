@@ -5,7 +5,7 @@
 
 ## Why
 
-CAD currently has 18+ alert investigations, many of which copy-paste the same patterns — ClusterAccessError, BannedUser, ClusterCreator, PullSecret checks — duplicating 100-150 lines per investigation. `pkg/micro` extracts these into a shared library with a typed `Result{Done, Actions}` / `DataResult[T]` API.
+CAD currently has 18+ alert investigations, many of which copy-paste the same patterns — ClusterAccessError, BannedUser, ClusterOwner, PullSecret checks — duplicating 100-150 lines per investigation. `pkg/micro` extracts these into a shared library with a typed `Result{Done, Actions}` / `DataResult[T]` API.
 
 Four problems drive this work:
 
@@ -62,21 +62,21 @@ type DataResult[T any] struct {
 |----------|------|-------------|
 | `ClusterAccessError` | Pure check | Detects backplane/cluster access failures, returns escalation |
 | `CheckBan` | Pure check | Inspects account ban status, returns ban info + appropriate actions |
-| `BannedUser` | Fetching | Fetches cluster creator via OCM, delegates to `CheckBan` |
-| `ClusterCreator` | Fetching | Fetches cluster creator account |
+| `BannedUser` | Fetching | Fetches cluster owner via OCM, delegates to `CheckBan` |
+| `ClusterOwner` | Fetching | Fetches cluster owner account (OCM subscription creator) |
 | `PullSecret` | Fetching | Validates pull secret via K8s, returns diagnostic actions |
 
 ### Naming convention
 
 - **`Check*`** prefix: pure functions, no external calls, deterministic
-- **Noun phrases** (`BannedUser`, `ClusterCreator`, `PullSecret`): fetching functions that call external systems
+- **Noun phrases** (`BannedUser`, `ClusterOwner`, `PullSecret`): fetching functions that call external systems
 
 ## Migration path
 
 Stacked branches, each independently reviewable:
 
 1. **phase-1a/b/c**: Result types, initial functions, first investigation migrated (`upgradeconfigsync`)
-2. **phase-2***: Migrate ClusterAccessError, ClusterCreator, FinalizeResult across investigations
+2. **phase-2***: Migrate ClusterAccessError, ClusterOwner, FinalizeResult across investigations
 3. **phase-4***: Jira client + OHSS case action
 4. **phase-5**: PullSecret tests
 5. **phase-6**: CheckBan pure function + migration

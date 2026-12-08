@@ -26,7 +26,10 @@ const (
 	muoConfigMapName  = "managed-upgrade-operator-config"
 	muoConfigKey      = "config.yaml"
 	muoDeploymentName = "managed-upgrade-operator"
-	expectedOCMBase   = "https://api.openshift.com"
+
+	// ocmAgentServiceURL is the in-cluster OCM Agent endpoint. MUO switches to
+	// its OCM Agent client when ocmBaseUrl points here.
+	ocmAgentServiceURL = "http://ocm-agent.openshift-ocm-agent-operator.svc.cluster.local:8081"
 )
 
 type muoConfig struct {
@@ -53,18 +56,18 @@ func (c *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 	banResult, err := micro.BannedUser(r.OcmClient, r.Cluster, notes)
 	if err != nil {
 		logging.Errorf("Failed to check if user is banned: %v", err)
-		return result(executor.Escalate("Failed to check if user is banned")), nil //nolint:nilerr // failure is reported through the escalation action
+		return result(executor.Escalate("Failed to check if user is banned")), nil
 	}
 	if banResult.Done {
 		return result(banResult.Actions...), nil
 	}
 
-	creatorResult, err := micro.ClusterCreator(r.OcmClient, r.Cluster, notes)
+	ownerResult, err := micro.ClusterOwner(r.OcmClient, r.Cluster, notes)
 	if err != nil {
-		logging.Errorf("Failed to get cluster creator from OCM: %v", err)
-		return result(executor.Escalate("Failed to get cluster creator from OCM")), nil //nolint:nilerr // failure is reported through the escalation action
+		logging.Errorf("Failed to get cluster owner from OCM: %v", err)
+		return result(executor.Escalate("Failed to get cluster owner from OCM")), nil
 	}
-	user := creatorResult.Value
+	owner := ownerResult.Value
 
 	r, err = rb.WithK8sClient().Build()
 	if err != nil {
@@ -74,8 +77,10 @@ func (c *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 		return investigation.InvestigationResult{}, investigation.WrapInfrastructure(err, "Resource build error")
 	}
 
+	ocmConn := r.OcmClient.GetConnection()
+
 	muoFinding := false
-	if found, err := checkMUOConfig(r.K8sClient, notes); err != nil {
+	if found, err := checkMUOConfig(r.K8sClient, ocmConn.URL(), notes); err != nil {
 		logging.Warnf("Failed to validate MUO config: %v", err)
 	} else if found {
 		muoFinding = true
@@ -87,8 +92,15 @@ func (c *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 		muoFinding = true
 	}
 
-	psResult, err := micro.PullSecret(r.K8sClient, r.OcmClient.GetConnection(), user.ID(), user.Email(), notes)
+	psResult, err := micro.PullSecret(r.K8sClient, ocmConn, owner.ID(), owner.Email(), notes)
 	if err != nil {
+		if muoFinding {
+			// The controller drops actions when Run returns an error, so
+			// escalate here to keep the MUO findings in the incident notes.
+			logging.Errorf("Pull secret validation failed: %v", err)
+			notes.AppendWarning("Pull secret validation failed; review CAD logs for details")
+			return result(executor.Escalate("MUO diagnostics found an issue - review notes for details")), nil
+		}
 		return investigation.InvestigationResult{}, investigation.WrapInfrastructure(err, "Pull secret validation failure")
 	}
 
@@ -103,7 +115,10 @@ func (c *Investigation) Name() string {
 	return "upgradeconfigsyncfailureover4hr"
 }
 
-func checkMUOConfig(k8sClient k8sclient.Client, notes *notewriter.NoteWriter) (bool, error) {
+// checkMUOConfig validates the MUO config manager settings. expectedOCMURL is
+// the OCM endpoint CAD itself talks to, so stage clusters are validated
+// against the stage API instead of production.
+func checkMUOConfig(k8sClient k8sclient.Client, expectedOCMURL string, notes *notewriter.NoteWriter) (bool, error) {
 	cm := &corev1.ConfigMap{}
 	err := k8sClient.Get(context.TODO(), k8stypes.NamespacedName{
 		Namespace: muoNamespace,
@@ -130,11 +145,11 @@ func checkMUOConfig(k8sClient k8sclient.Client, notes *notewriter.NoteWriter) (b
 	source := strings.ToUpper(cfg.ConfigManager.Source)
 	switch source {
 	case "OCM":
-		if cfg.ConfigManager.OcmBaseUrl != expectedOCMBase {
-			notes.AppendWarning("MUO ocmBaseUrl is '%s', expected '%s'", cfg.ConfigManager.OcmBaseUrl, expectedOCMBase)
-			finding = true
+		if isExpectedOCMURL(cfg.ConfigManager.OcmBaseUrl, expectedOCMURL) {
+			notes.AppendSuccess("MUO ocmBaseUrl is correct (%s)", cfg.ConfigManager.OcmBaseUrl)
 		} else {
-			notes.AppendSuccess("MUO ocmBaseUrl is correct (%s)", expectedOCMBase)
+			notes.AppendWarning("MUO ocmBaseUrl is '%s', expected '%s' or '%s'", cfg.ConfigManager.OcmBaseUrl, expectedOCMURL, ocmAgentServiceURL)
+			finding = true
 		}
 	case "LOCAL":
 		notes.AppendSuccess("MUO configManager source is LOCAL (ocmBaseUrl check not applicable)")
@@ -144,6 +159,13 @@ func checkMUOConfig(k8sClient k8sclient.Client, notes *notewriter.NoteWriter) (b
 	}
 
 	return finding, nil
+}
+
+// isExpectedOCMURL reports whether the MUO ocmBaseUrl points at either the OCM
+// API that CAD uses or the in-cluster OCM Agent service.
+func isExpectedOCMURL(actual, expectedOCMURL string) bool {
+	actual = strings.TrimSuffix(actual, "/")
+	return actual == strings.TrimSuffix(expectedOCMURL, "/") || actual == ocmAgentServiceURL
 }
 
 func selectRunningPod(pods []corev1.Pod) *corev1.Pod {

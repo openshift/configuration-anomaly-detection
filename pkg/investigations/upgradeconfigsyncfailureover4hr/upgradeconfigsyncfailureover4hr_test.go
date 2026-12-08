@@ -3,6 +3,7 @@ package upgradeconfigsyncfailureover4hr
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 
@@ -22,14 +23,17 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func testScheme() *runtime.Scheme {
 	s := runtime.NewScheme()
-	_ = corev1.AddToScheme(s)
+	utilruntime.Must(corev1.AddToScheme(s))
 	return s
 }
+
+const prodOCMURL = "https://api.openshift.com"
 
 func hasActionType(actions []types.Action, actionType string) bool {
 	for _, action := range actions {
@@ -138,7 +142,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, notes)
+		found, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeFalse())
 		Expect(notes.String()).To(ContainSubstring("ocmBaseUrl is correct"))
@@ -157,11 +161,51 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, notes)
+		found, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue())
 		Expect(notes.String()).To(ContainSubstring("wrong.example.com"))
-		Expect(notes.String()).To(ContainSubstring(expectedOCMBase))
+		Expect(notes.String()).To(ContainSubstring(prodOCMURL))
+	})
+
+	DescribeTable("accepted ocmBaseUrl values",
+		func(ocmBaseURL, expectedOCMURL string) {
+			cm := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      muoConfigMapName,
+					Namespace: muoNamespace,
+				},
+				Data: map[string]string{
+					muoConfigKey: muoOCMConfig(ocmBaseURL),
+				},
+			}
+			k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
+			found, err := checkMUOConfig(k8sClient, expectedOCMURL, notes)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(BeFalse())
+			Expect(notes.String()).To(ContainSubstring("ocmBaseUrl is correct"))
+		},
+		Entry("trailing slash", "https://api.openshift.com/", prodOCMURL),
+		Entry("stage endpoint used by CAD", "https://api.stage.openshift.com", "https://api.stage.openshift.com"),
+		Entry("in-cluster OCM Agent", ocmAgentServiceURL, prodOCMURL),
+	)
+
+	It("should warn when MUO points at production but CAD uses stage", func() {
+		cm := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      muoConfigMapName,
+				Namespace: muoNamespace,
+			},
+			Data: map[string]string{
+				muoConfigKey: `configManager:
+  source: OCM
+  ocmBaseUrl: https://api.openshift.com`,
+			},
+		}
+		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
+		found, err := checkMUOConfig(k8sClient, "https://api.stage.openshift.com", notes)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
 	})
 
 	It("should succeed with LOCAL source", func() {
@@ -176,7 +220,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, notes)
+		found, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeFalse())
 		Expect(notes.String()).To(ContainSubstring("LOCAL"))
@@ -194,7 +238,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, notes)
+		found, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue())
 		Expect(notes.String()).To(ContainSubstring("UNKNOWN"))
@@ -211,7 +255,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, notes)
+		found, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue())
 		Expect(notes.String()).To(ContainSubstring("missing"))
@@ -219,7 +263,7 @@ var _ = Describe("checkMUOConfig", func() {
 
 	It("should error when configmap not found", func() {
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).Build()
-		_, err := checkMUOConfig(k8sClient, notes)
+		_, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
 		Expect(err).To(HaveOccurred())
 		Expect(notes.String()).To(ContainSubstring("Failed to read MUO configmap"))
 	})
@@ -235,7 +279,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		_, err := checkMUOConfig(k8sClient, notes)
+		_, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
 		Expect(err).To(HaveOccurred())
 		Expect(notes.String()).To(ContainSubstring("Failed to parse MUO config"))
 	})
@@ -327,7 +371,9 @@ var _ = Describe("Run", func() {
 		BeforeEach(func() {
 			ocmServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, `{"kind":"RegistryCredentialList","items":[],"page":1,"size":0,"total":0}`)
+				if _, err := io.WriteString(w, `{"kind":"RegistryCredentialList","items":[],"page":1,"size":0,"total":0}`); err != nil {
+					GinkgoWriter.Printf("failed to write fake OCM response: %v\n", err)
+				}
 			}))
 			var err error
 			ocmConn, err = sdk.NewConnectionBuilder().
@@ -337,7 +383,8 @@ var _ = Describe("Run", func() {
 				Build()
 			Expect(err).NotTo(HaveOccurred())
 
-			account, _ := amv1.NewAccount().ID("user-1").Email("test@example.com").Build()
+			account, err := amv1.NewAccount().ID("user-1").Email("test@example.com").Build()
+			Expect(err).NotTo(HaveOccurred())
 			r.Resources.OcmClient.(*ocmmock.MockClient).EXPECT().
 				CheckIfUserBanned(gomock.Any()).Return(nil)
 			r.Resources.OcmClient.(*ocmmock.MockClient).EXPECT().
@@ -347,7 +394,7 @@ var _ = Describe("Run", func() {
 		})
 
 		AfterEach(func() {
-			ocmConn.Close()
+			Expect(ocmConn.Close()).To(Succeed())
 			ocmServer.Close()
 		})
 
@@ -382,9 +429,7 @@ var _ = Describe("Run", func() {
 					Namespace: muoNamespace,
 				},
 				Data: map[string]string{
-					muoConfigKey: `configManager:
-  source: OCM
-  ocmBaseUrl: https://api.openshift.com`,
+					muoConfigKey: muoOCMConfig(ocmServer.URL),
 				},
 			}
 			r.Resources.K8sClient = fake.NewClientBuilder().
@@ -405,9 +450,7 @@ var _ = Describe("Run", func() {
 					Namespace: muoNamespace,
 				},
 				Data: map[string]string{
-					muoConfigKey: `configManager:
-  source: OCM
-  ocmBaseUrl: https://api.openshift.com`,
+					muoConfigKey: muoOCMConfig(ocmServer.URL),
 				},
 			}
 			r.Resources.K8sClient = fake.NewClientBuilder().
@@ -420,6 +463,27 @@ var _ = Describe("Run", func() {
 			Expect(hasEscalateAction(result.Actions)).To(BeTrue())
 		})
 
+		It("should escalate and keep MUO findings when pull secret is missing", func() {
+			muoCM := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      muoConfigMapName,
+					Namespace: muoNamespace,
+				},
+				Data: map[string]string{
+					muoConfigKey: muoOCMConfig("https://wrong.example.com"),
+				},
+			}
+			r.Resources.K8sClient = fake.NewClientBuilder().
+				WithScheme(testScheme()).
+				WithObjects(muoCM).
+				Build()
+
+			result, err := inv.Run(r)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(hasEscalateAction(result.Actions)).To(BeTrue())
+			Expect(hasSilenceAction(result.Actions)).To(BeFalse())
+		})
+
 		It("should handle missing pull secret with infrastructure error", func() {
 			muoCM := &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{
@@ -427,9 +491,7 @@ var _ = Describe("Run", func() {
 					Namespace: muoNamespace,
 				},
 				Data: map[string]string{
-					muoConfigKey: `configManager:
-  source: OCM
-  ocmBaseUrl: https://api.openshift.com`,
+					muoConfigKey: muoOCMConfig(ocmServer.URL),
 				},
 			}
 			r.Resources.K8sClient = fake.NewClientBuilder().
@@ -453,7 +515,8 @@ func createTestPullSecret(email string) *corev1.Secret {
 			},
 		},
 	}
-	data, _ := json.Marshal(dockerConfig)
+	data, err := json.Marshal(dockerConfig)
+	Expect(err).NotTo(HaveOccurred())
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "pull-secret",
@@ -464,4 +527,8 @@ func createTestPullSecret(email string) *corev1.Secret {
 			".dockerconfigjson": data,
 		},
 	}
+}
+
+func muoOCMConfig(ocmBaseURL string) string {
+	return fmt.Sprintf("configManager:\n  source: OCM\n  ocmBaseUrl: %s", ocmBaseURL)
 }

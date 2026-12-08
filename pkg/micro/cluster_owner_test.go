@@ -14,7 +14,7 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-var _ = Describe("ClusterCreator", func() {
+var _ = Describe("ClusterOwner", func() {
 	var (
 		mockCtrl  *gomock.Controller
 		ocmClient *ocmmock.MockClient
@@ -36,12 +36,12 @@ var _ = Describe("ClusterCreator", func() {
 		mockCtrl.Finish()
 	})
 
-	When("creator is found", func() {
+	When("owner is found", func() {
 		It("should return the account and not be Done", func() {
 			account, _ := amv1.NewAccount().ID("user-123").Email("test@example.com").Build()
 			ocmClient.EXPECT().GetCreatorFromCluster(gomock.Any()).Return(account, nil)
 
-			result, err := micro.ClusterCreator(ocmClient, cluster, notes)
+			result, err := micro.ClusterOwner(ocmClient, cluster, notes)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Done).To(BeFalse())
 			Expect(result.Value).NotTo(BeNil())
@@ -50,12 +50,12 @@ var _ = Describe("ClusterCreator", func() {
 		})
 	})
 
-	When("creator lookup fails", func() {
+	When("owner lookup fails", func() {
 		It("should return error", func() {
 			ocmClient.EXPECT().GetCreatorFromCluster(gomock.Any()).
 				Return(nil, fmt.Errorf("OCM unavailable"))
 
-			_, err := micro.ClusterCreator(ocmClient, cluster, notes)
+			_, err := micro.ClusterOwner(ocmClient, cluster, notes)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("OCM unavailable"))
 		})
