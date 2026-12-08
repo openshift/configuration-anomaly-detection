@@ -312,7 +312,7 @@ var _ = Describe("Run", func() {
 			var err error
 			ocmConn, err = sdk.NewConnectionBuilder().
 				URL(ocmServer.URL).
-				Tokens("fake-token").
+				Tokens(testutil.FakeAccessToken()).
 				Insecure(true).
 				Build()
 			Expect(err).NotTo(HaveOccurred(), "building the fake OCM connection should succeed")
@@ -350,7 +350,8 @@ var _ = Describe("Run", func() {
 
 			result, err := inv.Run(r)
 			Expect(err).NotTo(HaveOccurred(), "Run should report MUO findings through actions, not an error")
-			Expect(hasEscalateAction(result.Actions)).To(BeTrue(), "a wrong ocmBaseUrl should escalate")
+			Expect(testutil.EscalationReasons(result.Actions)).
+				To(ConsistOf(ContainSubstring("MUO diagnostics found an issue")), "a wrong ocmBaseUrl should escalate once, citing the MUO findings")
 		})
 
 		It("should escalate with valid pull secret and correct MUO config", func() {
@@ -361,7 +362,8 @@ var _ = Describe("Run", func() {
 
 			result, err := inv.Run(r)
 			Expect(err).NotTo(HaveOccurred(), "Run should not fail for a healthy cluster")
-			Expect(hasEscalateAction(result.Actions)).To(BeTrue(), "a valid pull secret should still escalate for SRE review")
+			Expect(testutil.EscalationReasons(result.Actions)).
+				To(ConsistOf(ContainSubstring("Pull secret is valid")), "a valid pull secret should escalate once, saying the pull secret is valid")
 		})
 
 		It("should escalate when pull secret email mismatches", func() {
@@ -372,7 +374,8 @@ var _ = Describe("Run", func() {
 
 			result, err := inv.Run(r)
 			Expect(err).NotTo(HaveOccurred(), "Run should report a pull secret mismatch through actions, not an error")
-			Expect(hasEscalateAction(result.Actions)).To(BeTrue(), "a pull secret email mismatch should escalate")
+			Expect(testutil.EscalationReasons(result.Actions)).
+				To(ConsistOf(ContainSubstring("Pull secret issue detected")), "a pull secret email mismatch should escalate once, reporting a pull secret issue")
 		})
 
 		It("should escalate without silencing and keep MUO findings when pull secret is missing", func() {

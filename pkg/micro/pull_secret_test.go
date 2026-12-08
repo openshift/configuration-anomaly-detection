@@ -32,7 +32,7 @@ func testOCMConnection() *sdk.Connection {
 
 	conn, err := sdk.NewConnectionBuilder().
 		URL(server.URL).
-		Tokens("fake-token").
+		Tokens(testutil.FakeAccessToken()).
 		Insecure(true).
 		Build()
 	Expect(err).NotTo(HaveOccurred(), "building the fake OCM connection should succeed")
@@ -70,6 +70,8 @@ var _ = Describe("PullSecret", func() {
 			Expect(result.Done).To(BeTrue(), "pull secret validation should be a terminal finding")
 			Expect(testutil.HasActionType(result.Actions, string(executor.ActionTypeEscalateIncident))).
 				To(BeTrue(), "a valid pull secret should still escalate for SRE review")
+			Expect(testutil.EscalationReasons(result.Actions)).
+				To(ConsistOf(ContainSubstring("Pull secret is valid")), "the escalation should say the pull secret is valid")
 			Expect(notes.String()).To(ContainSubstring("email matches"), "notes should record the email match")
 		})
 	})
@@ -85,6 +87,8 @@ var _ = Describe("PullSecret", func() {
 			Expect(result.Done).To(BeTrue(), "an email mismatch should be a terminal finding")
 			Expect(testutil.HasActionType(result.Actions, string(executor.ActionTypeEscalateIncident))).
 				To(BeTrue(), "an email mismatch should escalate")
+			Expect(testutil.EscalationReasons(result.Actions)).
+				To(ConsistOf(ContainSubstring("Pull secret issue detected")), "the escalation should report a pull secret issue")
 			Expect(notes.String()).To(ContainSubstring("does not match"), "notes should record the email mismatch")
 		})
 	})
@@ -109,6 +113,8 @@ var _ = Describe("PullSecret", func() {
 			Expect(result.Done).To(BeTrue(), "an empty pull secret should be a terminal finding")
 			Expect(testutil.HasActionType(result.Actions, string(executor.ActionTypeEscalateIncident))).
 				To(BeTrue(), "an empty pull secret should escalate")
+			Expect(testutil.EscalationReasons(result.Actions)).
+				To(ConsistOf(ContainSubstring("Pull secret issue detected")), "the escalation should report a pull secret issue")
 		})
 	})
 })

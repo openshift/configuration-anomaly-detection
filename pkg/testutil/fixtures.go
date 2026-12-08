@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 
@@ -48,4 +49,13 @@ func NewPullSecret(email string) *corev1.Secret {
 			".dockerconfigjson": data,
 		},
 	}
+}
+
+// FakeAccessToken returns an unsigned, non-expiring JWT. OCM SDK connections
+// built with it use it as-is instead of trying to refresh it, so requests
+// reach a fake OCM server.
+func FakeAccessToken() string {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"exp":9999999999,"typ":"Bearer"}`))
+	return header + "." + payload + ".dGVzdA"
 }
