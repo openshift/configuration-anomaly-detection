@@ -28,7 +28,7 @@ var _ = Describe("ClusterOwner", func() {
 		ocmClient = ocmmock.NewMockClient(mockCtrl)
 		var err error
 		cluster, err = cmv1.NewCluster().ID("test-id").Build()
-		Expect(err).NotTo(HaveOccurred())
+		Expect(err).NotTo(HaveOccurred(), "building the test cluster should succeed")
 		notes = notewriter.New("test", logging.RawLogger)
 	})
 
@@ -37,27 +37,28 @@ var _ = Describe("ClusterOwner", func() {
 	})
 
 	When("owner is found", func() {
-		It("should return the account and not be Done", func() {
-			account, _ := amv1.NewAccount().ID("user-123").Email("test@example.com").Build()
+		It("should return the owner account without being Done", func() {
+			account, err := amv1.NewAccount().ID("user-123").Email("test@example.com").Build()
+			Expect(err).NotTo(HaveOccurred(), "building the test account should succeed")
 			ocmClient.EXPECT().GetCreatorFromCluster(gomock.Any()).Return(account, nil)
 
 			result, err := micro.ClusterOwner(ocmClient, cluster, notes)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(result.Done).To(BeFalse())
-			Expect(result.Value).NotTo(BeNil())
-			Expect(result.Value.ID()).To(Equal("user-123"))
-			Expect(result.Value.Email()).To(Equal("test@example.com"))
+			Expect(err).NotTo(HaveOccurred(), "ClusterOwner should not return an error when OCM returns the owner")
+			Expect(result.Done).To(BeFalse(), "fetching the owner should not stop the investigation")
+			Expect(result.Value).NotTo(BeNil(), "ClusterOwner should return the owner account")
+			Expect(result.Value.ID()).To(Equal("user-123"), "the returned account should have the owner's ID")
+			Expect(result.Value.Email()).To(Equal("test@example.com"), "the returned account should have the owner's email")
 		})
 	})
 
 	When("owner lookup fails", func() {
-		It("should return error", func() {
+		It("should return the underlying error", func() {
 			ocmClient.EXPECT().GetCreatorFromCluster(gomock.Any()).
 				Return(nil, fmt.Errorf("OCM unavailable"))
 
 			_, err := micro.ClusterOwner(ocmClient, cluster, notes)
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("OCM unavailable"))
+			Expect(err).To(HaveOccurred(), "ClusterOwner should propagate OCM failures")
+			Expect(err.Error()).To(ContainSubstring("OCM unavailable"), "the error should wrap the OCM failure")
 		})
 	})
 })
