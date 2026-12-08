@@ -3,9 +3,11 @@ package upgradeconfigsyncfailureover4hr
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
@@ -26,6 +28,10 @@ const (
 	muoConfigMapName  = "managed-upgrade-operator-config"
 	muoConfigKey      = "config.yaml"
 	muoDeploymentName = "managed-upgrade-operator"
+
+	// muoLogReadTimeout bounds the MUO pod log request and body read so a
+	// stalled log stream cannot block the investigation.
+	muoLogReadTimeout = 30 * time.Second
 
 	// ocmAgentServiceURL is the in-cluster OCM Agent endpoint. MUO switches to
 	// its OCM Agent client when ocmBaseUrl points here.
@@ -69,6 +75,10 @@ func (c *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 	}
 	owner := ownerResult.Value
 
+	// Investigation.Run does not receive a context yet, so this is the root
+	// context for the MUO checks.
+	ctx := context.Background()
+
 	r, err = rb.WithK8sClient().Build()
 	if err != nil {
 		if cr := micro.ClusterAccessError(err, notes); cr.Done {
@@ -80,13 +90,13 @@ func (c *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 	ocmConn := r.OcmClient.GetConnection()
 
 	muoFinding := false
-	if found, err := checkMUOConfig(r.K8sClient, ocmConn.URL(), notes); err != nil {
+	if found, err := checkMUOConfig(ctx, r.K8sClient, ocmConn.URL(), notes); err != nil {
 		logging.Warnf("Failed to validate MUO config: %v", err)
 	} else if found {
 		muoFinding = true
 	}
 
-	if found, err := checkMUOLogs(r.K8sClient, notes); err != nil {
+	if found, err := checkMUOLogs(ctx, r.K8sClient, notes); err != nil {
 		logging.Warnf("Failed to read MUO logs: %v", err)
 	} else if found {
 		muoFinding = true
@@ -118,9 +128,9 @@ func (c *Investigation) Name() string {
 // checkMUOConfig validates the MUO config manager settings. expectedOCMURL is
 // the OCM endpoint CAD itself talks to, so stage clusters are validated
 // against the stage API instead of production.
-func checkMUOConfig(k8sClient k8sclient.Client, expectedOCMURL string, notes *notewriter.NoteWriter) (bool, error) {
+func checkMUOConfig(ctx context.Context, k8sClient k8sclient.Client, expectedOCMURL string, notes *notewriter.NoteWriter) (bool, error) {
 	cm := &corev1.ConfigMap{}
-	err := k8sClient.Get(context.TODO(), k8stypes.NamespacedName{
+	err := k8sClient.Get(ctx, k8stypes.NamespacedName{
 		Namespace: muoNamespace,
 		Name:      muoConfigMapName,
 	}, cm)
@@ -177,9 +187,7 @@ func selectRunningPod(pods []corev1.Pod) *corev1.Pod {
 	return nil
 }
 
-func checkMUOLogs(k8sClient k8sclient.Client, notes *notewriter.NoteWriter) (bool, error) {
-	ctx := context.TODO()
-
+func checkMUOLogs(ctx context.Context, k8sClient k8sclient.Client, notes *notewriter.NoteWriter) (bool, error) {
 	podList := &corev1.PodList{}
 	if err := k8sClient.List(ctx, podList,
 		client.InNamespace(muoNamespace),
@@ -212,8 +220,11 @@ func checkMUOLogs(k8sClient k8sclient.Client, notes *notewriter.NoteWriter) (boo
 		TailLines: &tailLines,
 	}
 
+	logCtx, cancel := context.WithTimeout(ctx, muoLogReadTimeout)
+	defer cancel()
+
 	req := clientset.CoreV1().Pods(muoNamespace).GetLogs(pod.Name, logOptions)
-	logStream, err := req.Stream(ctx)
+	logStream, err := req.Stream(logCtx)
 	if err != nil {
 		notes.AppendWarning("Failed to read MUO pod logs: %v", err)
 		return false, err
@@ -226,7 +237,11 @@ func checkMUOLogs(k8sClient k8sclient.Client, notes *notewriter.NoteWriter) (boo
 
 	buf := new(strings.Builder)
 	if _, err := io.Copy(buf, logStream); err != nil {
-		notes.AppendWarning("Failed to read MUO log stream")
+		if errors.Is(err, context.DeadlineExceeded) {
+			notes.AppendWarning("Timed out reading MUO logs after %s", muoLogReadTimeout)
+		} else {
+			notes.AppendWarning("Failed to read MUO log stream")
+		}
 		return false, fmt.Errorf("failed to read log stream: %w", err)
 	}
 

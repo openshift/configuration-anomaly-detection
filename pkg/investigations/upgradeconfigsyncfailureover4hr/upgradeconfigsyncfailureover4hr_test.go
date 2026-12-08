@@ -1,6 +1,7 @@
 package upgradeconfigsyncfailureover4hr
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -142,7 +143,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
+		found, err := checkMUOConfig(context.Background(), k8sClient, prodOCMURL, notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeFalse())
 		Expect(notes.String()).To(ContainSubstring("ocmBaseUrl is correct"))
@@ -161,7 +162,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
+		found, err := checkMUOConfig(context.Background(), k8sClient, prodOCMURL, notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue())
 		Expect(notes.String()).To(ContainSubstring("wrong.example.com"))
@@ -180,7 +181,7 @@ var _ = Describe("checkMUOConfig", func() {
 				},
 			}
 			k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-			found, err := checkMUOConfig(k8sClient, expectedOCMURL, notes)
+			found, err := checkMUOConfig(context.Background(), k8sClient, expectedOCMURL, notes)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(found).To(BeFalse())
 			Expect(notes.String()).To(ContainSubstring("ocmBaseUrl is correct"))
@@ -203,7 +204,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, "https://api.stage.openshift.com", notes)
+		found, err := checkMUOConfig(context.Background(), k8sClient, "https://api.stage.openshift.com", notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue())
 	})
@@ -220,7 +221,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
+		found, err := checkMUOConfig(context.Background(), k8sClient, prodOCMURL, notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeFalse())
 		Expect(notes.String()).To(ContainSubstring("LOCAL"))
@@ -238,7 +239,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
+		found, err := checkMUOConfig(context.Background(), k8sClient, prodOCMURL, notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue())
 		Expect(notes.String()).To(ContainSubstring("UNKNOWN"))
@@ -255,7 +256,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		found, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
+		found, err := checkMUOConfig(context.Background(), k8sClient, prodOCMURL, notes)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeTrue())
 		Expect(notes.String()).To(ContainSubstring("missing"))
@@ -263,7 +264,7 @@ var _ = Describe("checkMUOConfig", func() {
 
 	It("should error when configmap not found", func() {
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).Build()
-		_, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
+		_, err := checkMUOConfig(context.Background(), k8sClient, prodOCMURL, notes)
 		Expect(err).To(HaveOccurred())
 		Expect(notes.String()).To(ContainSubstring("Failed to read MUO configmap"))
 	})
@@ -279,7 +280,7 @@ var _ = Describe("checkMUOConfig", func() {
 			},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(testScheme()).WithObjects(cm).Build()
-		_, err := checkMUOConfig(k8sClient, prodOCMURL, notes)
+		_, err := checkMUOConfig(context.Background(), k8sClient, prodOCMURL, notes)
 		Expect(err).To(HaveOccurred())
 		Expect(notes.String()).To(ContainSubstring("Failed to parse MUO config"))
 	})
