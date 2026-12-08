@@ -47,16 +47,16 @@
         {{end}}
       </div>
       <div class="pf-tabs" role="tablist">
-        <button type="button" class="pf-tab active" data-tab="overview">Overview</button>
-        <button type="button" class="pf-tab" data-tab="commands">Quick Commands ({{len .QuickCommands}})</button>
-        <button type="button" class="pf-tab" data-tab="timeline">Timeline ({{.AllNotesCount}})</button>
-        <button type="button" class="pf-tab" data-tab="raw">Raw Notes</button>
+        <button type="button" id="tab-overview" class="pf-tab active" role="tab" aria-selected="true" aria-controls="panel-overview" tabindex="0" data-tab="overview">Overview</button>
+        <button type="button" id="tab-commands" class="pf-tab" role="tab" aria-selected="false" aria-controls="panel-commands" tabindex="-1" data-tab="commands">Quick Commands ({{len .QuickCommands}})</button>
+        <button type="button" id="tab-timeline" class="pf-tab" role="tab" aria-selected="false" aria-controls="panel-timeline" tabindex="-1" data-tab="timeline">Timeline ({{.AllNotesCount}})</button>
+        <button type="button" id="tab-raw" class="pf-tab" role="tab" aria-selected="false" aria-controls="panel-raw" tabindex="-1" data-tab="raw">Raw Notes</button>
       </div>
     </div>
   </section>
 
   <main class="pf-main">
-    <div class="pf-tab-panel active" data-panel="overview">
+    <div id="panel-overview" class="pf-tab-panel active" role="tabpanel" aria-labelledby="tab-overview" data-panel="overview">
       {{if .OutcomeText}}
       <div class="pf-banner pf-banner-{{.OutcomeKind}}">{{.OutcomeText}}</div>
       {{end}}
@@ -103,7 +103,7 @@
       </div>
     </div>
 
-    <div class="pf-tab-panel" data-panel="commands">
+    <div id="panel-commands" class="pf-tab-panel" role="tabpanel" aria-labelledby="tab-commands" hidden data-panel="commands">
       <div class="pf-card">
         <h2>Read-Only Triage Commands</h2>
         <p class="pf-subtitle">If you later elevate via backplane, use audit reason: <strong class="mono">PD {{.Incident.ID}}</strong></p>
@@ -123,28 +123,21 @@
       </div>
     </div>
 
-    <div class="pf-tab-panel" data-panel="timeline">
+    <div id="panel-timeline" class="pf-tab-panel" role="tabpanel" aria-labelledby="tab-timeline" hidden data-panel="timeline">
       <div class="pf-card">
         <h2>Incident Notes Timeline</h2>
-        {{if .CADNotes}}
-          {{range .CADNotes}}
+        {{if .Incident.Notes}}
+          {{range .Incident.Notes}}
             <div class="note-meta"><strong>{{.Author}}</strong> &middot; <span data-iso-time="{{.CreatedAt}}">{{.CreatedAt}}</span></div>
-            <pre>{{.Raw}}</pre>
+            <pre>{{.Content}}</pre>
           {{end}}
-        {{end}}
-        {{if .OtherNotes}}
-          {{range .OtherNotes}}
-            <div class="note-meta"><strong>{{.Author}}</strong> &middot; <span data-iso-time="{{.CreatedAt}}">{{.CreatedAt}}</span></div>
-            <pre>{{.Raw}}</pre>
-          {{end}}
-        {{end}}
-        {{if eq .AllNotesCount 0}}
+        {{else}}
           <p class="pf-empty">No notes recorded on this incident.</p>
         {{end}}
       </div>
     </div>
 
-    <div class="pf-tab-panel" data-panel="raw">
+    <div id="panel-raw" class="pf-tab-panel" role="tabpanel" aria-labelledby="tab-raw" hidden data-panel="raw">
       <div class="pf-card">
         <h2>Raw PagerDuty Notes</h2>
         {{if .CADNotes}}

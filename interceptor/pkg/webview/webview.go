@@ -28,9 +28,11 @@ var (
 	// ErrNotFound is returned when an incident ID does not exist.
 	ErrNotFound = errors.New("incident not found")
 
-	validIncidentID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	clusterIDFlagRe = regexp.MustCompile(`--cluster-id\s+([A-Za-z0-9-]+)`)
-	clusterUUIDRe   = regexp.MustCompile(`\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	validIncidentID         = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	clusterIDFlagRe         = regexp.MustCompile(`--cluster-id(?:=|\s+)([A-Za-z0-9-]{1,64})`)
+	clusterUUIDRe           = regexp.MustCompile(`\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
+	reportCmdClusterFirstRe = regexp.MustCompile(`^osdctl\s+cluster\s+reports\s+get\s+--cluster-id(?:=|\s+)([A-Za-z0-9-]{1,64})\s+--report-id(?:=|\s+)([A-Za-z0-9_-]{1,128})$`)
+	reportCmdReportFirstRe  = regexp.MustCompile(`^osdctl\s+cluster\s+reports\s+get\s+--report-id(?:=|\s+)([A-Za-z0-9_-]{1,128})\s+--cluster-id(?:=|\s+)([A-Za-z0-9-]{1,64})$`)
 
 	indexTmpl    = template.Must(template.ParseFS(assetFS, "templates/index.html"))
 	incidentTmpl = template.Must(template.ParseFS(assetFS, "templates/incident.html"))
@@ -269,7 +271,8 @@ func buildIndexData(incidents []Incident) indexPageData {
 	for i, inc := range incidents {
 		inc.IsE2E = strings.Contains(strings.ToUpper(inc.Title), "E2E")
 		data.Incidents[i] = inc
-		switch strings.ToLower(inc.Status) {
+		status := strings.ToLower(inc.Status)
+		switch status {
 		case "triggered":
 			data.TriggeredCount++
 		case "acknowledged":
@@ -277,12 +280,14 @@ func buildIndexData(incidents []Incident) indexPageData {
 		case "resolved":
 			data.ResolvedCount++
 		}
-		alertName := normalizeAlertKey(inc.Title)
-		if alertName != "" {
-			alertCounts[alertName]++
-			if alertCounts[alertName] > data.TopAlertCount {
-				data.TopAlert = alertName
-				data.TopAlertCount = alertCounts[alertName]
+		if status != "resolved" {
+			alertName := normalizeAlertKey(inc.Title)
+			if alertName != "" {
+				alertCounts[alertName]++
+				if alertCounts[alertName] > data.TopAlertCount {
+					data.TopAlert = alertName
+					data.TopAlertCount = alertCounts[alertName]
+				}
 			}
 		}
 	}
@@ -347,11 +352,17 @@ func (h *Handler) buildPageData(inc *Incident) incidentPageData {
 		pdURL = defaultPagerDutyWebBase + url.PathEscape(inc.ID)
 	}
 
+	sortedNotes := make([]Note, len(inc.Notes))
+	copy(sortedNotes, inc.Notes)
+	sort.SliceStable(sortedNotes, func(i, j int) bool {
+		return compareNoteTime(sortedNotes[i].CreatedAt, sortedNotes[j].CreatedAt)
+	})
+
 	var cadNotes, otherNotes []ParsedNote
 	reportCmd := ""
 	clusterID := inc.ClusterID
 
-	for _, n := range inc.Notes {
+	for _, n := range sortedNotes {
 		parsed := ParseNote(n)
 		if parsed.ReportCmd != "" && reportCmd == "" {
 			reportCmd = parsed.ReportCmd
@@ -376,15 +387,9 @@ func (h *Handler) buildPageData(inc *Incident) incidentPageData {
 
 	incCopy := *inc
 	incCopy.ClusterID = clusterID
+	incCopy.Notes = sortedNotes
 
-	grafanaURL := ""
-	if h.grafanaBaseURL != "" {
-		if clusterID != "" {
-			grafanaURL = fmt.Sprintf("%s?var-cluster_id=%s", h.grafanaBaseURL, url.QueryEscape(clusterID))
-		} else {
-			grafanaURL = h.grafanaBaseURL
-		}
-	}
+	grafanaURL := buildGrafanaURL(h.grafanaBaseURL, clusterID)
 
 	outcomeKind, outcomeText := inferOutcome(cadNotes)
 
@@ -403,6 +408,42 @@ func (h *Handler) buildPageData(inc *Incident) incidentPageData {
 	}
 }
 
+func buildGrafanaURL(baseURL, clusterID string) string {
+	if baseURL == "" {
+		return ""
+	}
+	if clusterID == "" {
+		return baseURL
+	}
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return baseURL
+	}
+	q := u.Query()
+	q.Set("var-cluster_id", clusterID)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func compareNoteTime(a, b string) bool {
+	ta, errA := time.Parse(time.RFC3339, a)
+	tb, errB := time.Parse(time.RFC3339, b)
+	if errA == nil && errB == nil {
+		return ta.Before(tb)
+	}
+	return a < b
+}
+
+func parseSafeReportCmd(line string) string {
+	if m := reportCmdClusterFirstRe.FindStringSubmatch(line); len(m) == 3 {
+		return fmt.Sprintf("osdctl cluster reports get --cluster-id %s --report-id %s", m[1], m[2])
+	}
+	if m := reportCmdReportFirstRe.FindStringSubmatch(line); len(m) == 3 {
+		return fmt.Sprintf("osdctl cluster reports get --cluster-id %s --report-id %s", m[2], m[1])
+	}
+	return ""
+}
+
 func lookupSOPURL(title string) string {
 	for alert, u := range sopURLByAlert {
 		if strings.Contains(title, alert) {
@@ -419,10 +460,10 @@ func inferOutcome(cadNotes []ParsedNote) (string, string) {
 	hasWarning := false
 	for _, n := range cadNotes {
 		rawLower := strings.ToLower(n.Raw)
-		if strings.Contains(rawLower, "sent sl:") || strings.Contains(rawLower, "service log") {
+		if strings.Contains(rawLower, "sent sl:") {
 			return kindAutomation, "CAD completed pre-investigation and sent a ServiceLog"
 		}
-		if strings.Contains(rawLower, "sent ls:") || strings.Contains(rawLower, "limited support") {
+		if strings.Contains(rawLower, "sent ls:") {
 			return kindWarning, "CAD completed pre-investigation and set Limited Support"
 		}
 		for _, s := range n.Sections {
@@ -445,8 +486,8 @@ func buildQuickCommands(clusterID, reportCmd string) []QuickCommand {
 	if clusterID != "" {
 		cmds = append(cmds,
 			QuickCommand{Label: "OCM cluster details (read-only, no elevation)", Command: "ocm get cluster " + clusterID},
-			QuickCommand{Label: "Cluster context summary", Command: "osdctl cluster context " + clusterID},
-			QuickCommand{Label: "Recent service logs", Command: "osdctl servicelog list " + clusterID},
+			QuickCommand{Label: "Cluster context summary", Command: "osdctl cluster context --cluster-id " + clusterID},
+			QuickCommand{Label: "Recent service logs", Command: "osdctl servicelog list --cluster-id " + clusterID},
 		)
 	}
 	return cmds
@@ -476,8 +517,8 @@ func ParseNote(n Note) ParsedNote {
 			out.Header = strings.TrimSpace(strings.Trim(line, "🤖 "))
 			continue
 		}
-		if strings.HasPrefix(line, "osdctl cluster reports get ") {
-			out.ReportCmd = line
+		if safeCmd := parseSafeReportCmd(line); safeCmd != "" {
+			out.ReportCmd = safeCmd
 		}
 
 		switch {
@@ -561,7 +602,7 @@ func (f *FixtureFetcher) ListIncidents(ctx context.Context) ([]Incident, error) 
 		id := strings.TrimSuffix(entry.Name(), ".json")
 		inc, err := f.FetchIncident(ctx, id)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("load fixture %s: %w", entry.Name(), err)
 		}
 		incidents = append(incidents, *inc)
 	}
@@ -579,6 +620,7 @@ type cachedIncident struct {
 type cachedList struct {
 	incidents []Incident
 	expiresAt time.Time
+	valid     bool
 }
 
 // PagerDutyFetcher reads incidents and notes from the PagerDuty REST API with a bounded TTL cache.
@@ -614,7 +656,7 @@ func NewPagerDutyFetcher(token, fromEmail, baseURL, serviceID string) *PagerDuty
 // ListIncidents fetches the most recent PagerDuty incidents.
 func (p *PagerDutyFetcher) ListIncidents(ctx context.Context) ([]Incident, error) {
 	p.mu.RLock()
-	if len(p.listCache.incidents) > 0 && time.Now().Before(p.listCache.expiresAt) {
+	if p.listCache.valid && time.Now().Before(p.listCache.expiresAt) {
 		out := p.listCache.incidents
 		p.mu.RUnlock()
 		return out, nil
@@ -663,6 +705,7 @@ func (p *PagerDutyFetcher) ListIncidents(ctx context.Context) ([]Incident, error
 	p.listCache = cachedList{
 		incidents: incidents,
 		expiresAt: time.Now().Add(defaultListCacheTTL),
+		valid:     true,
 	}
 	p.mu.Unlock()
 

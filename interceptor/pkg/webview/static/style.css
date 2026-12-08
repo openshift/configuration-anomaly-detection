@@ -8,6 +8,9 @@
   --pf-muted: #6a6e73;
   --pf-blue: #0066cc;
   --pf-blue-hover: #004080;
+  --pf-action-bg: #0066cc;
+  --pf-action-hover: #004080;
+  --pf-action-fg: #ffffff;
   --pf-red: #ee0000;
   --pf-ok-bg: #f3faf2;
   --pf-ok-border: #3e8635;
@@ -33,6 +36,9 @@
     --pf-muted: #aaabac;
     --pf-blue: #73bcf7;
     --pf-blue-hover: #bee1f4;
+    --pf-action-bg: #1b66c9;
+    --pf-action-hover: #144d99;
+    --pf-action-fg: #ffffff;
     --pf-ok-bg: #162916;
     --pf-ok-border: #3e8635;
     --pf-ok-text: #95d58e;
@@ -229,11 +235,11 @@ h3 { margin: 0 0 4px 0; font-size: 14px; font-weight: 600; }
 }
 .pf-btn:hover { background: var(--pf-info-bg); }
 .pf-btn-primary {
-  background: var(--pf-blue);
-  color: #ffffff;
-  border-color: var(--pf-blue);
+  background: var(--pf-action-bg);
+  color: var(--pf-action-fg);
+  border-color: var(--pf-action-bg);
 }
-.pf-btn-primary:hover { background: var(--pf-blue-hover); border-color: var(--pf-blue-hover); }
+.pf-btn-primary:hover { background: var(--pf-action-hover); border-color: var(--pf-action-hover); }
 .pf-btn-sm { height: 26px; padding: 0 8px; font-size: 12px; }
 .pf-chip {
   height: 30px;
@@ -247,9 +253,9 @@ h3 { margin: 0 0 4px 0; font-size: 14px; font-weight: 600; }
   cursor: pointer;
 }
 .pf-chip.active {
-  background: var(--pf-blue);
-  border-color: var(--pf-blue);
-  color: #ffffff;
+  background: var(--pf-action-bg);
+  border-color: var(--pf-action-bg);
+  color: var(--pf-action-fg);
 }
 .pf-tabs {
   display: flex;

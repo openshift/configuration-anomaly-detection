@@ -1,17 +1,50 @@
 (function () {
   "use strict";
 
-  // Copy-to-clipboard with "Copied" feedback
+  function storageGet(key) {
+    try {
+      return window.sessionStorage.getItem(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function storageSet(key, value) {
+    try {
+      window.sessionStorage.setItem(key, value);
+    } catch (_) {
+      // Ignore storage failures when browser policy blocks sessionStorage.
+    }
+  }
+
+  // Copy-to-clipboard with stable feedback and failure handling
+  function flashCopyFeedback(btn, label) {
+    if (!btn.dataset.origLabel) {
+      btn.dataset.origLabel = btn.textContent;
+    }
+    if (btn._copyTimer) {
+      clearTimeout(btn._copyTimer);
+    }
+    btn.textContent = label;
+    btn._copyTimer = setTimeout(function () {
+      btn.textContent = btn.dataset.origLabel;
+      btn._copyTimer = null;
+    }, 1500);
+  }
+
   document.addEventListener("click", function (ev) {
     var btn = ev.target.closest("[data-copy]");
-    if (!btn || !navigator.clipboard) return;
+    if (!btn) return;
     var text = btn.getAttribute("data-copy");
     if (!text) return;
-    navigator.clipboard.writeText(text).then(function () {
-      var orig = btn.textContent;
-      btn.textContent = "Copied \u2713";
-      setTimeout(function () { btn.textContent = orig; }, 1500);
-    });
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+      flashCopyFeedback(btn, "Copy unavailable");
+      return;
+    }
+    navigator.clipboard.writeText(text).then(
+      function () { flashCopyFeedback(btn, "Copied \u2713"); },
+      function () { flashCopyFeedback(btn, "Copy failed"); }
+    );
   });
 
   // Relative timestamps with exact UTC tooltip
@@ -19,6 +52,15 @@
     var d = new Date(iso);
     if (isNaN(d.getTime())) return iso;
     var sec = Math.floor((Date.now() - d.getTime()) / 1000);
+    if (sec < 0) {
+      var ahead = Math.abs(sec);
+      if (ahead < 60) return "just now";
+      var aheadMin = Math.floor(ahead / 60);
+      if (aheadMin < 60) return "in " + aheadMin + "m";
+      var aheadHr = Math.floor(aheadMin / 60);
+      if (aheadHr < 24) return "in " + aheadHr + "h";
+      return "in " + Math.floor(aheadHr / 24) + "d";
+    }
     if (sec < 60) return sec + "s ago";
     var min = Math.floor(sec / 60);
     if (min < 60) return min + "m ago";
@@ -33,16 +75,39 @@
     el.textContent = formatRelative(iso);
   });
 
-  // PatternFly Tabs (incident page)
-  var tabs = document.querySelectorAll(".pf-tab[data-tab]");
+  // PatternFly Tabs (incident page) with ARIA state and keyboard navigation
+  var tabs = Array.prototype.slice.call(document.querySelectorAll(".pf-tab[data-tab]"));
   if (tabs.length) {
-    tabs.forEach(function (tab) {
+    function activateTab(tab, focusTab) {
+      var target = tab.getAttribute("data-tab");
+      tabs.forEach(function (t) {
+        var selected = t === tab;
+        t.classList.toggle("active", selected);
+        t.setAttribute("aria-selected", String(selected));
+        t.setAttribute("tabindex", selected ? "0" : "-1");
+      });
+      document.querySelectorAll(".pf-tab-panel").forEach(function (p) {
+        var active = p.getAttribute("data-panel") === target;
+        p.classList.toggle("active", active);
+        p.hidden = !active;
+      });
+      if (focusTab) tab.focus();
+    }
+
+    tabs.forEach(function (tab, idx) {
       tab.addEventListener("click", function () {
-        var target = tab.getAttribute("data-tab");
-        tabs.forEach(function (t) { t.classList.toggle("active", t === tab); });
-        document.querySelectorAll(".pf-tab-panel").forEach(function (p) {
-          p.classList.toggle("active", p.getAttribute("data-panel") === target);
-        });
+        activateTab(tab, false);
+      });
+      tab.addEventListener("keydown", function (ev) {
+        var next = -1;
+        if (ev.key === "ArrowRight") next = (idx + 1) % tabs.length;
+        else if (ev.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+        else if (ev.key === "Home") next = 0;
+        else if (ev.key === "End") next = tabs.length - 1;
+        if (next !== -1) {
+          ev.preventDefault();
+          activateTab(tabs[next], true);
+        }
       });
     });
   }
@@ -55,19 +120,21 @@
   var countEl = document.getElementById("cad-visible-count");
 
   if (rows.length || filterInput) {
-    var activeStatus = sessionStorage.getItem("cadview_status") || "all";
-    if (filterInput) filterInput.value = sessionStorage.getItem("cadview_q") || "";
-    if (hideE2E) hideE2E.checked = sessionStorage.getItem("cadview_hide_e2e") === "true";
+    var activeStatus = storageGet("cadview_status") || "all";
+    if (filterInput) filterInput.value = storageGet("cadview_q") || "";
+    if (hideE2E) hideE2E.checked = storageGet("cadview_hide_e2e") === "true";
 
     function applyFilter() {
       var q = filterInput ? filterInput.value.trim().toLowerCase() : "";
       var noE2E = hideE2E ? hideE2E.checked : false;
-      sessionStorage.setItem("cadview_status", activeStatus);
-      sessionStorage.setItem("cadview_q", q);
-      sessionStorage.setItem("cadview_hide_e2e", String(noE2E));
+      storageSet("cadview_status", activeStatus);
+      storageSet("cadview_q", q);
+      storageSet("cadview_hide_e2e", String(noE2E));
 
       chips.forEach(function (c) {
-        c.classList.toggle("active", c.getAttribute("data-status") === activeStatus);
+        var selected = c.getAttribute("data-status") === activeStatus;
+        c.classList.toggle("active", selected);
+        c.setAttribute("aria-pressed", String(selected));
       });
 
       var visible = 0;
@@ -112,9 +179,9 @@
   // Optional 60s background auto-refresh (pauses when tab is hidden)
   var autoRefresh = document.getElementById("cad-auto-refresh");
   if (autoRefresh) {
-    autoRefresh.checked = sessionStorage.getItem("cadview_autorefresh") === "true";
+    autoRefresh.checked = storageGet("cadview_autorefresh") === "true";
     autoRefresh.addEventListener("change", function () {
-      sessionStorage.setItem("cadview_autorefresh", String(autoRefresh.checked));
+      storageSet("cadview_autorefresh", String(autoRefresh.checked));
     });
     setInterval(function () {
       if (autoRefresh.checked && !document.hidden) {
