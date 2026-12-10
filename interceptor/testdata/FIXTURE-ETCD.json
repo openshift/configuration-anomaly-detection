@@ -1,0 +1,18 @@
+{
+  "id": "FIXTURE-ETCD",
+  "incident_number": 3269001,
+  "title": "etcdDatabaseQuotaLowSpace CRITICAL (1)",
+  "status": "triggered",
+  "service": "CAD Stage",
+  "created_at": "2026-12-06T09:15:00Z",
+  "cluster_id": "2u2qnk18uqg8d4kn50nqgsovfm0il8c6",
+  "html_url": "https://redhat.pagerduty.com/incidents/FIXTURE-ETCD",
+  "notes": [
+    {
+      "id": "NOTE-1",
+      "created_at": "2026-12-06T09:15:18Z",
+      "author": "Configuration-Anomaly-Detection User",
+      "content": "🤖 Automated etcddatabasequotalowspace pre-investigation 🤖\n===========================\n✅ etcd snapshot analysis completed.\n⚠️ Largest customer namespaces:\n1. payments-prod: 4120.50 MB\n2. staging-ci: 610.20 MB\nIdentified namespace: payments-prod (4120.50 MB, customer). Largest object: payments-prod/event-cache (configmap). Defrag is left to cluster-etcd-operator.\n🤖 Sent SL: 'etcd database is largely customer data'\n===========================\n🤖 View the full cluster report:\nosdctl cluster reports get --cluster-id 2u2qnk18uqg8d4kn50nqgsovfm0il8c6 --report-id 3MLlsmhKfOW741YWW8EczK5ilVZ"
+    }
+  ]
+}

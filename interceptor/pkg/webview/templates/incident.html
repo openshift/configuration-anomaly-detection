@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Incident.ID}} · CAD View</title>
+  <link rel="stylesheet" href="/cadview/static/style.css">
+</head>
+<body>
+  <header class="pf-masthead">
+    <a class="pf-brand" href="/cadview">
+      <span class="pf-brand-dot" aria-hidden="true"></span>
+      <span>Red Hat OpenShift</span>
+      <span class="pf-brand-sub">CAD View</span>
+    </a>
+    <div class="pf-masthead-right">
+      <span class="mono">Read-Only Triage</span>
+    </div>
+  </header>
+
+  <nav class="pf-breadcrumb-bar" aria-label="Breadcrumb">
+    <div class="pf-breadcrumb-inner">
+      <a href="/cadview">PagerDuty Incidents</a>
+      <span>&rsaquo;</span>
+      <span>{{.Incident.ID}}</span>
+    </div>
+  </nav>
+
+  <section class="pf-page-header">
+    <div class="pf-page-header-inner">
+      <div class="pf-labels">
+        <span class="pf-label pf-label-{{.Incident.Status}}">{{.Incident.Status}}</span>
+        {{if .Incident.Service}}<span class="pf-label">{{.Incident.Service}}</span>{{end}}
+        <span class="pf-label">{{.Incident.ID}}</span>
+      </div>
+      <h1>{{.Incident.Title}}</h1>
+      <div class="pf-actions">
+        <a class="pf-btn pf-btn-primary" href="{{.PagerDutyURL}}" target="_blank" rel="noopener noreferrer">Open in PagerDuty</a>
+        {{if .SOPURL}}
+        <a class="pf-btn" href="{{.SOPURL}}" target="_blank" rel="noopener noreferrer">Open SOP</a>
+        {{end}}
+        {{if .GrafanaURL}}
+        <a class="pf-btn" href="{{.GrafanaURL}}" target="_blank" rel="noopener noreferrer">Open Grafana</a>
+        {{end}}
+        {{if .ReportCmd}}
+        <button class="pf-btn" type="button" data-copy="{{.ReportCmd}}">Copy osdctl report command</button>
+        {{end}}
+      </div>
+      <div class="pf-tabs" role="tablist">
+        <button type="button" id="tab-overview" class="pf-tab active" role="tab" aria-selected="true" aria-controls="panel-overview" tabindex="0" data-tab="overview">Overview</button>
+        <button type="button" id="tab-commands" class="pf-tab" role="tab" aria-selected="false" aria-controls="panel-commands" tabindex="-1" data-tab="commands">Quick Commands ({{len .QuickCommands}})</button>
+        <button type="button" id="tab-timeline" class="pf-tab" role="tab" aria-selected="false" aria-controls="panel-timeline" tabindex="-1" data-tab="timeline">Timeline ({{.AllNotesCount}})</button>
+        <button type="button" id="tab-raw" class="pf-tab" role="tab" aria-selected="false" aria-controls="panel-raw" tabindex="-1" data-tab="raw">Raw Notes</button>
+      </div>
+    </div>
+  </section>
+
+  <main class="pf-main">
+    <div id="panel-overview" class="pf-tab-panel active" role="tabpanel" aria-labelledby="tab-overview" data-panel="overview">
+      {{if .OutcomeText}}
+      <div class="pf-banner pf-banner-{{.OutcomeKind}}">{{.OutcomeText}}</div>
+      {{end}}
+
+      <div class="pf-grid">
+        <div class="pf-card">
+          <h2>CAD Investigation Findings</h2>
+          {{if .CADNotes}}
+            {{range .CADNotes}}
+              {{if .Header}}<h3>{{.Header}}</h3>{{end}}
+              <div class="note-meta">{{.Author}} &middot; <span data-iso-time="{{.CreatedAt}}">{{.CreatedAt}}</span></div>
+              {{range .Sections}}
+                <div class="section-item section-{{.Kind}}">{{.Text}}</div>
+              {{end}}
+            {{end}}
+          {{else}}
+            <p class="pf-empty">No CAD investigation notes found on this incident.</p>
+          {{end}}
+        </div>
+
+        <aside class="pf-card">
+          <h2>Cluster &amp; Incident Details</h2>
+          <dl class="pf-dl">
+            <dt>Incident ID</dt>
+            <dd>
+              <span>{{.Incident.ID}}{{if .Incident.IncidentNumber}} (#{{.Incident.IncidentNumber}}){{end}}</span>
+              <button class="pf-btn pf-btn-sm" type="button" data-copy="{{.Incident.ID}}">Copy</button>
+            </dd>
+            <dt>Cluster ID</dt>
+            <dd>
+              <span>{{if .Incident.ClusterID}}{{.Incident.ClusterID}}{{else}}—{{end}}</span>
+              {{if .Incident.ClusterID}}
+              <button class="pf-btn pf-btn-sm" type="button" data-copy="{{.Incident.ClusterID}}">Copy</button>
+              {{end}}
+            </dd>
+            <dt>Service</dt>
+            <dd><span>{{if .Incident.Service}}{{.Incident.Service}}{{else}}—{{end}}</span></dd>
+            <dt>Status</dt>
+            <dd><span>{{.Incident.Status}}</span></dd>
+            <dt>Created</dt>
+            <dd><span data-iso-time="{{.Incident.CreatedAt}}">{{.Incident.CreatedAt}}</span></dd>
+          </dl>
+        </aside>
+      </div>
+    </div>
+
+    <div id="panel-commands" class="pf-tab-panel" role="tabpanel" aria-labelledby="tab-commands" hidden data-panel="commands">
+      <div class="pf-card">
+        <h2>Read-Only Triage Commands</h2>
+        <p class="pf-subtitle">If you later elevate via backplane, use audit reason: <strong class="mono">PD {{.Incident.ID}}</strong></p>
+        {{if .QuickCommands}}
+          {{range .QuickCommands}}
+          <div class="cmd-row">
+            <div>
+              <div class="cmd-label">{{.Label}}</div>
+              <div class="mono">{{.Command}}</div>
+            </div>
+            <button class="pf-btn pf-btn-sm" type="button" data-copy="{{.Command}}">Copy</button>
+          </div>
+          {{end}}
+        {{else}}
+          <p class="pf-empty">No cluster ID or report ID detected on this incident yet.</p>
+        {{end}}
+      </div>
+    </div>
+
+    <div id="panel-timeline" class="pf-tab-panel" role="tabpanel" aria-labelledby="tab-timeline" hidden data-panel="timeline">
+      <div class="pf-card">
+        <h2>Incident Notes Timeline</h2>
+        {{if .Incident.Notes}}
+          {{range .Incident.Notes}}
+            <div class="note-meta"><strong>{{.Author}}</strong> &middot; <span data-iso-time="{{.CreatedAt}}">{{.CreatedAt}}</span></div>
+            <pre>{{.Content}}</pre>
+          {{end}}
+        {{else}}
+          <p class="pf-empty">No notes recorded on this incident.</p>
+        {{end}}
+      </div>
+    </div>
+
+    <div id="panel-raw" class="pf-tab-panel" role="tabpanel" aria-labelledby="tab-raw" hidden data-panel="raw">
+      <div class="pf-card">
+        <h2>Raw PagerDuty Notes</h2>
+        {{if .CADNotes}}
+          {{range .CADNotes}}
+            <div class="note-meta">{{.Author}} &middot; {{.CreatedAt}} <button class="pf-btn pf-btn-sm" type="button" data-copy="{{.Raw}}">Copy raw note</button></div>
+            <pre>{{.Raw}}</pre>
+          {{end}}
+        {{else}}
+          <p class="pf-empty">No CAD notes available.</p>
+        {{end}}
+      </div>
+    </div>
+  </main>
+
+  <script src="/cadview/static/app.js"></script>
+</body>
+</html>
