@@ -58,6 +58,9 @@ func CreateCustomerAWSClient(cluster *cmv1.Cluster, ocmClient ocm.Client) (*aws.
 	if backplaneProxy != "" {
 		queryConfig.ProxyURL = &backplaneProxy
 	}
+	if awsProxy != "" {
+		queryConfig.AwsProxy = &awsProxy
+	}
 
 	config, err := queryConfig.GetAWSV2Config()
 	if err != nil {
