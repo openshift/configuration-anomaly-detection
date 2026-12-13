@@ -2,6 +2,7 @@
 package ocm
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,11 +53,12 @@ type Client interface {
 	AwsClassicJumpRoleCompatible(cluster *cmv1.Cluster) (bool, error)
 	GetConnection() *sdk.Connection
 	IsAccessProtected(cluster *cmv1.Cluster) (bool, error)
-	GetClusterHypershiftConfig(cluster *cmv1.Cluster) (*cmv1.HypershiftConfig, error)
+	GetClusterHypershiftConfig(ctx context.Context, cluster *cmv1.Cluster) (*cmv1.HypershiftConfig, error)
 	GetOrganizationID(clusterID string) (string, error)
 	GetClusterInfo(identifier string) (*cmv1.Cluster, error)
+	GetClusterInfoWithContext(ctx context.Context, identifier string) (*cmv1.Cluster, error)
 	IsManagingCluster(clusterID string) (bool, error)
-	GetDynatraceURL(cluster *cmv1.Cluster) (string, error)
+	GetDynatraceURL(ctx context.Context, cluster *cmv1.Cluster) (string, error)
 	CheckIfUserBanned(cluster *cmv1.Cluster) error
 	GetCreatorFromCluster(cluster *cmv1.Cluster) (*amv1.Account, error)
 	GetSyncSets(internalClusterID string) ([]hivev1.SyncSet, error)
@@ -123,6 +125,10 @@ func (c *SdkClient) GetAWSAccountClaim(internalClusterID string) (*awsv1alpha1.A
 // GetClusterInfo returns cluster information from ocm by using either internal, external id or the cluster name
 // Returns a v1.Cluster object or an error
 func (c *SdkClient) GetClusterInfo(identifier string) (*cmv1.Cluster, error) {
+	return c.GetClusterInfoWithContext(context.Background(), identifier)
+}
+
+func (c *SdkClient) GetClusterInfoWithContext(ctx context.Context, identifier string) (*cmv1.Cluster, error) {
 	// Validated before interpolation into the search expression below. This is the single choke
 	// point for every caller, including those passing identifiers extracted from alert payloads.
 	if !utils.IsValidClusterIdentifier(identifier) {
@@ -130,7 +136,7 @@ func (c *SdkClient) GetClusterInfo(identifier string) (*cmv1.Cluster, error) {
 	}
 	// '=' rather than 'like': no wildcard matching is intended here.
 	q := fmt.Sprintf("(id = '%[1]s' or external_id = '%[1]s' or display_name = '%[1]s')", identifier)
-	resp, err := c.conn.ClustersMgmt().V1().Clusters().List().Search(q).Send()
+	resp, err := c.conn.ClustersMgmt().V1().Clusters().List().Search(q).SendContext(ctx)
 	if err != nil || resp.Error() != nil || resp.Status() != http.StatusOK {
 		return nil, fmt.Errorf("received error while fetch ClusterInfo from ocm: %w with resp %#v", err, resp)
 	}
@@ -338,8 +344,8 @@ func (c *SdkClient) IsAccessProtected(cluster *cmv1.Cluster) (bool, error) {
 	return enabled, nil
 }
 
-func (c *SdkClient) GetClusterHypershiftConfig(cluster *cmv1.Cluster) (*cmv1.HypershiftConfig, error) {
-	resp, err := c.conn.ClustersMgmt().V1().Clusters().Cluster(cluster.ID()).Hypershift().Get().Send()
+func (c *SdkClient) GetClusterHypershiftConfig(ctx context.Context, cluster *cmv1.Cluster) (*cmv1.HypershiftConfig, error) {
+	resp, err := c.conn.ClustersMgmt().V1().Clusters().Cluster(cluster.ID()).Hypershift().Get().SendContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("could not query hypershift status from ocm: %w", err)
 	}
@@ -426,7 +432,7 @@ func (c *SdkClient) GetCreatorFromCluster(cluster *cmv1.Cluster) (*amv1.Account,
 }
 
 // GetDynatraceURL retrieves the Dynatrace tenant URL from the cluster's subscription labels
-func (c *SdkClient) GetDynatraceURL(cluster *cmv1.Cluster) (string, error) {
+func (c *SdkClient) GetDynatraceURL(ctx context.Context, cluster *cmv1.Cluster) (string, error) {
 	const dynatraceTenantKeyLabel = "dynatrace.regional-tenant"
 
 	cmv1Subscription, ok := cluster.GetSubscription()
@@ -434,7 +440,7 @@ func (c *SdkClient) GetDynatraceURL(cluster *cmv1.Cluster) (string, error) {
 		return "", fmt.Errorf("failed to get subscription from cluster: %s", cluster.ID())
 	}
 
-	subscriptionLabels, err := c.conn.AccountsMgmt().V1().Subscriptions().Subscription(cmv1Subscription.ID()).Labels().List().Send()
+	subscriptionLabels, err := c.conn.AccountsMgmt().V1().Subscriptions().Subscription(cmv1Subscription.ID()).Labels().List().SendContext(ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to get subscription labels: %w", err)
 	}

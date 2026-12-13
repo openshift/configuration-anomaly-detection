@@ -810,3 +810,18 @@ func (mr *MockClientMockRecorder) PollInstanceStopEventsFor(instances, retryTime
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PollInstanceStopEventsFor", reflect.TypeOf((*MockClient)(nil).PollInstanceStopEventsFor), instances, retryTimes)
 }
+
+// PollInstanceStopTransitions mocks base method.
+func (m *MockClient) PollInstanceStopTransitions(ctx context.Context, instances []types0.Instance, retryTimes int) ([]types.Event, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PollInstanceStopTransitions", ctx, instances, retryTimes)
+	ret0, _ := ret[0].([]types.Event)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PollInstanceStopTransitions indicates an expected call of PollInstanceStopTransitions.
+func (mr *MockClientMockRecorder) PollInstanceStopTransitions(ctx, instances, retryTimes any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PollInstanceStopTransitions", reflect.TypeOf((*MockClient)(nil).PollInstanceStopTransitions), ctx, instances, retryTimes)
+}

@@ -101,6 +101,7 @@ type ResourceBuilder interface {
 	WithManagementK8sClient() ResourceBuilder
 	WithManagementOCClient() ResourceBuilder
 	Build() (*Resources, error)
+	BuildWithContext(context.Context) (*Resources, error)
 }
 
 type ResourceBuilderT struct {
@@ -192,6 +193,13 @@ func (r *ResourceBuilderT) WithManagementOCClient() ResourceBuilder {
 }
 
 func (r *ResourceBuilderT) Build() (*Resources, error) {
+	return r.BuildWithContext(context.Background())
+}
+
+func (r *ResourceBuilderT) BuildWithContext(ctx context.Context) (*Resources, error) {
+	if err := ctx.Err(); err != nil {
+		return r.builtResources, err
+	}
 	if r.buildErr != nil {
 		// Return whatever managed to build + an error. this might allow some subset of checks to proceed.
 		return r.builtResources, r.buildErr
@@ -203,7 +211,7 @@ func (r *ResourceBuilderT) Build() (*Resources, error) {
 	var err error
 
 	if r.buildCluster && r.builtResources.Cluster == nil {
-		r.builtResources.Cluster, err = r.ocmClient.GetClusterInfo(r.clusterId)
+		r.builtResources.Cluster, err = r.ocmClient.GetClusterInfoWithContext(ctx, r.clusterId)
 		if err != nil {
 			// Let the caller handle how to respond to this error.
 			r.buildErr = ClusterNotFoundError{ClusterID: r.clusterId, Err: err}
@@ -228,7 +236,7 @@ func (r *ResourceBuilderT) Build() (*Resources, error) {
 	}
 
 	if r.buildRestConfig && r.builtResources.RestConfig == nil {
-		r.builtResources.RestConfig, err = r.builtResources.BpClient.GetRestConfig(context.Background(), internalClusterId, r.name, false)
+		r.builtResources.RestConfig, err = r.builtResources.BpClient.GetRestConfig(ctx, internalClusterId, r.name, false)
 		if err != nil {
 			r.buildErr = RestConfigError{ClusterID: r.clusterId, Err: err}
 			return r.builtResources, r.buildErr
@@ -245,7 +253,7 @@ func (r *ResourceBuilderT) Build() (*Resources, error) {
 	}
 
 	if r.buildOC && r.builtResources.OCClient == nil {
-		r.builtResources.OCClient, err = oc.New(context.Background(), &r.builtResources.RestConfig.Config)
+		r.builtResources.OCClient, err = oc.New(ctx, &r.builtResources.RestConfig.Config)
 		if err != nil {
 			r.buildErr = OCClientError{ClusterID: r.clusterId, Err: err}
 			return r.builtResources, r.buildErr
@@ -262,7 +270,7 @@ func (r *ResourceBuilderT) Build() (*Resources, error) {
 
 	// Check if this is an HCP cluster and build management cluster resources if requested
 	if r.buildManagementRestConfig || r.buildManagementOCClient || r.buildManagementK8sClient {
-		err = r.buildManagementClusterResources()
+		err = r.buildManagementClusterResources(ctx)
 		if err != nil {
 			r.buildErr = err
 			return r.builtResources, r.buildErr
@@ -273,7 +281,7 @@ func (r *ResourceBuilderT) Build() (*Resources, error) {
 }
 
 // buildManagementClusterResources checks if the cluster is HCP and builds management cluster resources
-func (r *ResourceBuilderT) buildManagementClusterResources() error {
+func (r *ResourceBuilderT) buildManagementClusterResources(ctx context.Context) error {
 	r.builtResources.IsHCP = false
 
 	hypershift := r.builtResources.Cluster.Hypershift()
@@ -285,7 +293,7 @@ func (r *ResourceBuilderT) buildManagementClusterResources() error {
 	r.builtResources.IsHCP = true
 	logging.Infof("Cluster %s is an HCP cluster, retrieving management cluster information", r.clusterId)
 
-	hypershiftConfig, err := r.ocmClient.GetClusterHypershiftConfig(r.builtResources.Cluster)
+	hypershiftConfig, err := r.builtResources.OcmClient.GetClusterHypershiftConfig(ctx, r.builtResources.Cluster)
 	if err != nil {
 		return ManagementClusterNotFoundError{ClusterID: r.clusterId, Err: err}
 	}
@@ -314,7 +322,7 @@ func (r *ResourceBuilderT) buildManagementClusterResources() error {
 
 	if r.buildManagementRestConfig && r.builtResources.ManagementRestConfig == nil {
 		logging.Infof("Creating RestConfig for management cluster")
-		r.builtResources.ManagementRestConfig, err = r.builtResources.BpClient.GetRestConfig(context.Background(), r.builtResources.Cluster.ID(), r.name, true)
+		r.builtResources.ManagementRestConfig, err = r.builtResources.BpClient.GetRestConfig(ctx, r.builtResources.Cluster.ID(), r.name, true)
 		if err != nil {
 			return ManagementRestConfigError{
 				ClusterID: r.clusterId,
@@ -336,7 +344,7 @@ func (r *ResourceBuilderT) buildManagementClusterResources() error {
 
 	if r.buildManagementOCClient && r.builtResources.ManagementOCClient == nil {
 		logging.Infof("Creating OC client for management cluster of %s", r.clusterId)
-		r.builtResources.ManagementOCClient, err = oc.New(context.Background(), &r.builtResources.ManagementRestConfig.Config)
+		r.builtResources.ManagementOCClient, err = oc.New(ctx, &r.builtResources.ManagementRestConfig.Config)
 		if err != nil {
 			return ManagementOCClientError{
 				ClusterID: r.clusterId,
@@ -353,13 +361,13 @@ func (r *ResourceBuilderT) buildManagementClusterResources() error {
 
 	r.builtResources.ManagementClusterName = managementClusterName
 
-	managementCluster, err := r.ocmClient.GetClusterInfo(managementClusterName)
+	managementCluster, err := r.builtResources.OcmClient.GetClusterInfoWithContext(ctx, managementClusterName)
 	if err != nil {
 		logging.Warnf("Failed to get management cluster info for Dynatrace URL: %v", err)
 		return nil
 	}
 
-	dynatraceURL, err := r.ocmClient.GetDynatraceURL(managementCluster)
+	dynatraceURL, err := r.builtResources.OcmClient.GetDynatraceURL(ctx, managementCluster)
 	if err != nil {
 		logging.Warnf("Failed to get Dynatrace URL: %v", err)
 		return nil
@@ -418,6 +426,13 @@ func (r *ResourceBuilderMock) WithManagementK8sClient() ResourceBuilder {
 
 func (r *ResourceBuilderMock) WithManagementOCClient() ResourceBuilder {
 	return r
+}
+
+func (r *ResourceBuilderMock) BuildWithContext(ctx context.Context) (*Resources, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return r.Build()
 }
 
 func (r *ResourceBuilderMock) Build() (*Resources, error) {

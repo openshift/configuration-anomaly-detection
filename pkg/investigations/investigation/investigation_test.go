@@ -1,8 +1,14 @@
 package investigation
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
+
+	cmv1 "github.com/openshift-online/ocm-sdk-go/clustersmgmt/v1"
+	"github.com/openshift/configuration-anomaly-detection/pkg/backplane"
+	ocmmock "github.com/openshift/configuration-anomaly-detection/pkg/ocm/mock"
 
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
@@ -566,4 +572,40 @@ func TestResourceBuilderMock_SupportsManagementClusterMethods(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "test-namespace", resources.HCPNamespace)
 	assert.True(t, resources.IsHCP)
+}
+
+type managementBackplaneProbe struct {
+	backplane.Client
+	getConfig func(context.Context, bool) (*backplane.RestConfig, error)
+}
+
+func (p managementBackplaneProbe) GetRestConfig(ctx context.Context, _, _ string, management bool) (*backplane.RestConfig, error) {
+	return p.getConfig(ctx, management)
+}
+
+func TestManagementBuildUsesInvestigationContext(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cluster, err := cmv1.NewCluster().ID("cluster").DomainPrefix("domain").Hypershift(cmv1.NewHypershift().Enabled(true)).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := cmv1.NewHypershiftConfig().HCPNamespace("clusters-domain").Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ocm := ocmmock.NewMockClient(gomock.NewController(t))
+	ocm.EXPECT().GetClusterHypershiftConfig(ctx, cluster).Return(cfg, nil)
+	probe := managementBackplaneProbe{getConfig: func(got context.Context, management bool) (*backplane.RestConfig, error) {
+		if got != ctx || !management {
+			t.Fatal("management request must use investigation context")
+		}
+		cancel()
+		return nil, got.Err()
+	}}
+	builder := &ResourceBuilderT{builtResources: &Resources{Cluster: cluster, OcmClient: ocm, BpClient: probe}}
+	_, err = builder.WithManagementK8sClient().BuildWithContext(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
 }

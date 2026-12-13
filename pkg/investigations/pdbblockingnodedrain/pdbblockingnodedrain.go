@@ -23,8 +23,9 @@ import (
 )
 
 const (
-	drainStallThreshold = 10 * time.Minute
-	ownerNone           = "none"
+	drainStallThreshold  = 10 * time.Minute
+	stoppedWorkerTimeout = 45 * time.Second
+	ownerNone            = "none"
 )
 
 type stalledNode struct {
@@ -65,14 +66,33 @@ func (i *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 	}
 
 	ctx := context.Background()
+	stopCtx, cancel := context.WithTimeout(ctx, stoppedWorkerTimeout)
+	stops := i.checkStoppedWorkers(stopCtx, rb, r)
+	cancel()
+	if stops.allConfirmed() {
+		result.Actions = append(
+			executor.NoteAndReportFrom(r.Notes, r.Cluster.ID(), i.Name()),
+			executor.Escalate("Stopped worker confirmed in alerted HCP nodepool; review CloudTrail actor and customer notification"),
+		)
+		return result, nil
+	}
+	if stops.suspected {
+		r.Notes.AppendWarning("Stopped Workers: the stop could not be fully verified; PDB findings below may be downstream symptoms. Confirm the worker state and cause before recommending a PDB change")
+	}
 
-	stalledNodes := i.checkDrainingNodes(ctx, r.K8sClient, r.Notes)
+	stalledNodes := i.checkDrainingNodes(ctx, r.K8sClient, r.Notes, func(node corev1.Node) bool { return stops.needsDrainCheck(node, r.Cluster.DomainPrefix()) })
 
 	if len(stalledNodes) == 0 {
 		r.Notes.AppendSuccess("No nodes are stalled in draining state")
+		escalationReason := "No stalled node drains detected, but alert fired: manual review required"
+		if len(stops.confirmed) > 0 {
+			escalationReason = "Stopped worker confirmed in one alerted pool; review CloudTrail actor and remaining nodepools"
+		} else if stops.suspected {
+			escalationReason = "Stopped worker suspected, but not attributed; manual review required"
+		}
 		result.Actions = append(
 			executor.NoteAndReportFrom(r.Notes, r.Cluster.ID(), i.Name()),
-			executor.Escalate("No stalled node drains detected, but alert fired: manual review required"),
+			executor.Escalate(escalationReason),
 		)
 		return result, nil
 	}
@@ -81,9 +101,15 @@ func (i *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 	unhealthyNodeCount := i.checkNodeHealth(ctx, r.K8sClient, r.Notes)
 	i.checkScalingAssessment(blockingPDBs, unhealthyNodeCount, r.Notes)
 
+	escalationReason := "PDB blocking node drain investigation: manual review required"
+	if len(stops.confirmed) > 0 {
+		escalationReason = "Stopped worker confirmed alongside drain findings in other alerted pools; review CloudTrail actor and PDB findings"
+	} else if stops.suspected {
+		escalationReason = "Stopped worker suspected alongside PDB drain findings: manual review required"
+	}
 	result.Actions = append(
 		executor.NoteAndReportFrom(r.Notes, r.Cluster.ID(), i.Name()),
-		executor.Escalate("PDB blocking node drain investigation: manual review required"),
+		executor.Escalate(escalationReason),
 	)
 	return result, nil
 }
@@ -93,7 +119,7 @@ func (i *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 // Nodes draining longer than drainStallThreshold are flagged as stalled.
 //
 // Returns the stalled draining nodes for use by subsequent investigation steps.
-func (i *Investigation) checkDrainingNodes(ctx context.Context, k8sClient k8sclient.Client, notes *notewriter.NoteWriter) []stalledNode {
+func (i *Investigation) checkDrainingNodes(ctx context.Context, k8sClient k8sclient.Client, notes *notewriter.NoteWriter, include func(corev1.Node) bool) []stalledNode {
 	nodeList := &corev1.NodeList{}
 	if err := k8sClient.List(ctx, nodeList, &client.ListOptions{}); err != nil {
 		notes.AppendWarning("Draining Nodes: failed to list nodes: %v", err)
@@ -107,6 +133,9 @@ func (i *Investigation) checkDrainingNodes(ctx context.Context, k8sClient k8scli
 	var recentDetails []string
 
 	for _, node := range nodeList.Items {
+		if include != nil && !include(node) {
+			continue
+		}
 		taint, found := findUnschedulableTaint(node)
 		if !found {
 			continue
@@ -444,7 +473,7 @@ func (i *Investigation) AlertTitle() string {
 }
 
 func (i *Investigation) Description() string {
-	return "Investigates PodDisruptionBudgets blocking node drain during cluster upgrades"
+	return "Investigates stopped workers and PodDisruptionBudgets delaying HCP nodepool upgrades"
 }
 
 func (i *Investigation) IsExperimental() bool {

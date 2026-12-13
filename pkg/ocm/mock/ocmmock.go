@@ -10,6 +10,7 @@
 package ocmmock
 
 import (
+	context "context"
 	reflect "reflect"
 
 	sdk "github.com/openshift-online/ocm-sdk-go"
@@ -75,18 +76,18 @@ func (mr *MockClientMockRecorder) CheckIfUserBanned(cluster any) *gomock.Call {
 }
 
 // GetClusterHypershiftConfig mocks base method.
-func (m *MockClient) GetClusterHypershiftConfig(cluster *v10.Cluster) (*v10.HypershiftConfig, error) {
+func (m *MockClient) GetClusterHypershiftConfig(ctx context.Context, cluster *v10.Cluster) (*v10.HypershiftConfig, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetClusterHypershiftConfig", cluster)
+	ret := m.ctrl.Call(m, "GetClusterHypershiftConfig", ctx, cluster)
 	ret0, _ := ret[0].(*v10.HypershiftConfig)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetClusterHypershiftConfig indicates an expected call of GetClusterHypershiftConfig.
-func (mr *MockClientMockRecorder) GetClusterHypershiftConfig(cluster any) *gomock.Call {
+func (mr *MockClientMockRecorder) GetClusterHypershiftConfig(ctx, cluster any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetClusterHypershiftConfig", reflect.TypeOf((*MockClient)(nil).GetClusterHypershiftConfig), cluster)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetClusterHypershiftConfig", reflect.TypeOf((*MockClient)(nil).GetClusterHypershiftConfig), ctx, cluster)
 }
 
 // GetClusterInfo mocks base method.
@@ -102,6 +103,21 @@ func (m *MockClient) GetClusterInfo(identifier string) (*v10.Cluster, error) {
 func (mr *MockClientMockRecorder) GetClusterInfo(identifier any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetClusterInfo", reflect.TypeOf((*MockClient)(nil).GetClusterInfo), identifier)
+}
+
+// GetClusterInfoWithContext mocks base method.
+func (m *MockClient) GetClusterInfoWithContext(ctx context.Context, identifier string) (*v10.Cluster, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetClusterInfoWithContext", ctx, identifier)
+	ret0, _ := ret[0].(*v10.Cluster)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetClusterInfoWithContext indicates an expected call of GetClusterInfoWithContext.
+func (mr *MockClientMockRecorder) GetClusterInfoWithContext(ctx, identifier any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetClusterInfoWithContext", reflect.TypeOf((*MockClient)(nil).GetClusterInfoWithContext), ctx, identifier)
 }
 
 // GetClusterMachinePools mocks base method.
@@ -149,18 +165,18 @@ func (mr *MockClientMockRecorder) GetCreatorFromCluster(cluster any) *gomock.Cal
 }
 
 // GetDynatraceURL mocks base method.
-func (m *MockClient) GetDynatraceURL(cluster *v10.Cluster) (string, error) {
+func (m *MockClient) GetDynatraceURL(ctx context.Context, cluster *v10.Cluster) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetDynatraceURL", cluster)
+	ret := m.ctrl.Call(m, "GetDynatraceURL", ctx, cluster)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetDynatraceURL indicates an expected call of GetDynatraceURL.
-func (mr *MockClientMockRecorder) GetDynatraceURL(cluster any) *gomock.Call {
+func (mr *MockClientMockRecorder) GetDynatraceURL(ctx, cluster any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDynatraceURL", reflect.TypeOf((*MockClient)(nil).GetDynatraceURL), cluster)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDynatraceURL", reflect.TypeOf((*MockClient)(nil).GetDynatraceURL), ctx, cluster)
 }
 
 // GetOrganizationID mocks base method.
