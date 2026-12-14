@@ -3,6 +3,7 @@ package aws
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -96,6 +97,7 @@ type Client interface {
 	ListNonRunningInstances(infraID string) ([]ec2v2types.Instance, error)
 	GetInstanceByID(ctx context.Context, instanceID string) (ec2v2types.Instance, error)
 	PollInstanceStopEventsFor(instances []ec2v2types.Instance, retryTimes int) ([]cloudtrailv2types.Event, error)
+	PollInstanceStopTransitions(ctx context.Context, instances []ec2v2types.Instance, retryTimes int) ([]cloudtrailv2types.Event, error)
 	GetBaseConfig() *awsv2.Config
 	GetSecurityGroupID(infraID string) (string, error)
 	GetSubnetID(infraID string) ([]string, error)
@@ -274,6 +276,14 @@ func (c *SdkClient) ListNonRunningInstances(infraID string) ([]ec2v2types.Instan
 }
 
 func (c *SdkClient) PollInstanceStopEventsFor(instances []ec2v2types.Instance, retryTimes int) ([]cloudtrailv2types.Event, error) {
+	return c.pollInstanceStopEvents(context.Background(), instances, retryTimes, false)
+}
+
+func (c *SdkClient) PollInstanceStopTransitions(ctx context.Context, instances []ec2v2types.Instance, retryTimes int) ([]cloudtrailv2types.Event, error) {
+	return c.pollInstanceStopEvents(ctx, instances, retryTimes, true)
+}
+
+func (c *SdkClient) pollInstanceStopEvents(ctx context.Context, instances []ec2v2types.Instance, retryTimes int, requireTransition bool) ([]cloudtrailv2types.Event, error) {
 	if len(instances) == 0 {
 		return nil, nil
 	}
@@ -304,12 +314,12 @@ func (c *SdkClient) PollInstanceStopEventsFor(instances []ec2v2types.Instance, r
 	var executionError error
 	stoppedInstanceEvents := make([]cloudtrailv2types.Event, 0)
 	terminatedInstanceEvents := make([]cloudtrailv2types.Event, 0)
-	err = wait.ExponentialBackoff(backoffOptions, func() (bool, error) {
+	err = wait.ExponentialBackoffWithContext(ctx, backoffOptions, func(ctx context.Context) (bool, error) {
 		executionError = nil
 
 		// Retry only in case we haven't retrieved these events in the previous iteration.
 		if len(stoppedInstanceEvents) == 0 {
-			stoppedInstanceEvents, err = c.ListAllInstanceStopEventsV2()
+			stoppedInstanceEvents, err = c.listInstanceEvents(ctx, "StopInstances")
 			if err != nil {
 				executionError = fmt.Errorf("an error occurred in ListAllInstanceStopEvents: %w", err)
 				//nolint:nilerr
@@ -320,8 +330,8 @@ func (c *SdkClient) PollInstanceStopEventsFor(instances []ec2v2types.Instance, r
 		// Retry only in case we haven't retrieved these events in the previous
 		// iteration (this should never be != 0 as the code is sequential and
 		// this is the only part that can trigger the partial-retry)
-		if len(terminatedInstanceEvents) == 0 {
-			terminatedInstanceEvents, err = c.ListAllTerminatedInstancesV2()
+		if !requireTransition && len(terminatedInstanceEvents) == 0 {
+			terminatedInstanceEvents, err = c.listInstanceEvents(ctx, "TerminateInstances")
 			if err != nil {
 				executionError = fmt.Errorf("an error occurred in ListAllTerminatedInstances: %w", err)
 				//nolint:nilerr
@@ -330,6 +340,12 @@ func (c *SdkClient) PollInstanceStopEventsFor(instances []ec2v2types.Instance, r
 		}
 		return true, nil
 	})
+	if err != nil {
+		if executionError != nil {
+			return nil, executionError
+		}
+		return nil, err
+	}
 
 	// only add events to our investigation, if these events contain
 	// at least one of our cluster instances.
@@ -340,7 +356,7 @@ func (c *SdkClient) PollInstanceStopEventsFor(instances []ec2v2types.Instance, r
 			continue
 		}
 		// Event is not for one of our cluster instances.
-		logging.Debugf("Ignoring event with id '%s', as it is unrelated to the cluster.", *event.EventId)
+		logging.Debugf("Ignoring event with id '%s', as it is unrelated to the cluster.", awsv2.ToString(event.EventId))
 	}
 
 	for _, event := range terminatedInstanceEvents {
@@ -349,29 +365,25 @@ func (c *SdkClient) PollInstanceStopEventsFor(instances []ec2v2types.Instance, r
 			continue
 		}
 		// Event is not for one of our cluster instances.
-		logging.Debugf("Ignoring event with id '%s', as it is unrelated to the cluster.", *event.EventId)
+		logging.Debugf("Ignoring event with id '%s', as it is unrelated to the cluster.", awsv2.ToString(event.EventId))
 	}
 
 	// Loop over all stopped and terminate events for our cluster instancs
 	for _, event := range clusterInstanceEvents {
 		// we have to loop over each resource in each event
 		for _, resource := range event.Resources {
-			instanceID := *resource.ResourceName
-			_, ok := idToStopTime[instanceID]
-			if ok {
-				storedEvent, ok := idToCloudtrailEvent[instanceID]
-				if !ok {
-					idToCloudtrailEvent[instanceID] = event
-				} else if storedEvent.EventTime.Before(*event.EventTime) {
-					// here the event exists already, and we compared it with the eventTime of the current event.
-					// We only jump into this else if clause, if the storedEvent happened BEFORE the current event.
-					// This means we are overwriting the idToCloudTrailEvent with the "newest" event.
-					idToCloudtrailEvent[instanceID] = event
-				}
+			instanceID := awsv2.ToString(resource.ResourceName)
+			if _, relevant := idToStopTime[instanceID]; !relevant || event.EventTime == nil {
+				continue
+			}
+			if requireTransition && awsv2.ToString(event.EventName) == "StopInstances" && !stopTransitionFromRunning(event, instanceID) {
+				continue
+			}
+			if stored, ok := idToCloudtrailEvent[instanceID]; !ok || stored.EventTime.Before(*event.EventTime) {
+				idToCloudtrailEvent[instanceID] = event
 			}
 		}
 	}
-	logging.Debugf("%+v", idToCloudtrailEvent)
 	for _, instance := range instances {
 		instanceID := *instance.InstanceId
 		event, ok := idToCloudtrailEvent[instanceID]
@@ -396,34 +408,17 @@ func (c *SdkClient) PollInstanceStopEventsFor(instances []ec2v2types.Instance, r
 		}
 	}
 
-	logging.Debugf("%+v", idToCloudtrailEvent)
-
-	if err != nil || executionError != nil {
-		if executionError == nil {
-			return nil, fmt.Errorf("command failed after a pollTimeout of %v: %w", backoffUpperLimit, err)
-		}
-		return nil, fmt.Errorf("command failed after a pollTimeout of %v: %w: %w", backoffUpperLimit, err, executionError)
-	}
-
 	return events, nil
 }
 
 // ListAllInstanceStopEvents lists StopInstances events from CloudTrail
 func (c *SdkClient) ListAllInstanceStopEventsV2() ([]cloudtrailv2types.Event, error) {
-	att := cloudtrailv2types.LookupAttribute{
-		AttributeKey:   "EventName",
-		AttributeValue: awsv2.String("StopInstances"),
-	}
-	return c.listAllInstancesAttribute(att)
+	return c.listInstanceEvents(context.Background(), "StopInstances")
 }
 
 // ListAllTerminatedInstances lists TerminatedInstances events from CloudTrail
 func (c *SdkClient) ListAllTerminatedInstancesV2() ([]cloudtrailv2types.Event, error) {
-	att := cloudtrailv2types.LookupAttribute{
-		AttributeKey:   "EventName",
-		AttributeValue: awsv2.String("TerminateInstances"),
-	}
-	return c.listAllInstancesAttribute(att)
+	return c.listInstanceEvents(context.Background(), "TerminateInstances")
 }
 
 // GetSecurityGroupID will return the security group id needed for the network verifier
@@ -575,7 +570,7 @@ func (c *SdkClient) defaultRouteTableForVpc(vpcId string) (*ec2v2types.RouteTabl
 	return nil, fmt.Errorf("no default route table found for vpc: %s", vpcId)
 }
 
-func (c *SdkClient) listAllInstancesAttribute(att cloudtrailv2types.LookupAttribute) ([]cloudtrailv2types.Event, error) {
+func (c *SdkClient) listInstanceEvents(ctx context.Context, eventName string) ([]cloudtrailv2types.Event, error) {
 	// We only look up events that are not older than 2 hours
 	since := time.Now().UTC().Add(time.Duration(-2) * time.Hour)
 	// We will only capture this many events via pagination - looping till we
@@ -584,14 +579,14 @@ func (c *SdkClient) listAllInstancesAttribute(att cloudtrailv2types.LookupAttrib
 	maxNumberEvents := 1000
 	events := make([]cloudtrailv2types.Event, 0)
 	in := &cloudtrailv2.LookupEventsInput{
-		LookupAttributes: []cloudtrailv2types.LookupAttribute{att},
+		LookupAttributes: []cloudtrailv2types.LookupAttribute{{AttributeKey: cloudtrailv2types.LookupAttributeKeyEventName, AttributeValue: awsv2.String(eventName)}},
 		StartTime:        &since,
 	}
 	paginator := cloudtrailv2.NewLookupEventsPaginator(c.CloudtrailClient, in)
 	// FIXME: Decide if we should just always retrieve *all* events which could
 	// be wasteful
 	for paginator.HasMorePages() && len(events) < maxNumberEvents {
-		out, err := paginator.NextPage(context.TODO())
+		out, err := paginator.NextPage(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -932,6 +927,30 @@ func (c *SdkClient) GetInstanceSecurityGroupIDs(ctx context.Context, instanceIDs
 	return result, nil
 }
 
+// Ignore failed calls and repeated stops of an already stopping instance.
+func stopTransitionFromRunning(event cloudtrailv2types.Event, instanceID string) bool {
+	var record struct {
+		ErrorCode        string
+		ResponseElements struct {
+			InstancesSet struct {
+				Items []struct {
+					InstanceID    string
+					PreviousState struct{ Name string }
+				}
+			}
+		}
+	}
+	if event.CloudTrailEvent == nil || json.Unmarshal([]byte(*event.CloudTrailEvent), &record) != nil || record.ErrorCode != "" {
+		return false
+	}
+	for _, item := range record.ResponseElements.InstancesSet.Items {
+		if item.InstanceID == instanceID && item.PreviousState.Name == "running" {
+			return true
+		}
+	}
+	return false
+}
+
 func populateStopTime(instances []ec2v2types.Instance) (map[string]time.Time, error) {
 	idToStopTime := make(map[string]time.Time)
 	for _, instance := range instances {
@@ -966,7 +985,7 @@ func containsEvent(e cloudtrailv2types.Event, events []cloudtrailv2types.Event) 
 func eventContainsInstances(instances []ec2v2types.Instance, event cloudtrailv2types.Event) bool {
 	for _, resource := range event.Resources {
 		for _, instance := range instances {
-			if *instance.InstanceId == *resource.ResourceName {
+			if resource.ResourceName != nil && instance.InstanceId != nil && *instance.InstanceId == *resource.ResourceName {
 				return true
 			}
 		}

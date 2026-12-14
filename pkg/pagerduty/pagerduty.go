@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +44,7 @@ type Client interface {
 	GetTitle() string
 	MoveToEscalationPolicy(escalationPolicyID string) error
 	RetrieveClusterID() (string, error)
+	RetrieveNodePoolIDs() ([]string, error)
 	SilenceIncident() error
 	SilenceIncidentWithNote(notes string) error
 	UpdateIncidentTitle(title string) error
@@ -262,33 +264,88 @@ func (c *SdkClient) RetrieveClusterID() (string, error) {
 		return *c.clusterID, nil
 	}
 
-	incidentID := c.GetIncidentID()
-
-	alerts, err := c.GetAlertsForIncident(incidentID)
+	var clusterID string
+	err := c.visitIncidentAlerts(c.GetIncidentID(), nil, func(alert sdk.IncidentAlert) bool {
+		id, err := extractClusterIDFromAlertBody(alert.Body)
+		if err != nil || id == "" {
+			return false
+		}
+		clusterID = id
+		return true
+	})
 	if err != nil {
 		return "", err
 	}
+	if clusterID == "" {
+		return "", errors.New("could not find a clusterID in the given alerts")
+	}
+	c.clusterID = &clusterID
+	return clusterID, nil
+}
 
-	alertDetails, err := c.GetAlertListDetails(alerts)
+// RetrieveNodePoolIDs returns every node_pool_id in the incident's firing alerts.
+// One PagerDuty incident can group alerts from several node pools.
+func (c *SdkClient) RetrieveNodePoolIDs() ([]string, error) {
+	seen := make(map[string]struct{})
+	err := c.visitIncidentAlerts(c.GetIncidentID(), []string{"triggered"}, func(alert sdk.IncidentAlert) bool {
+		for _, id := range nodePoolIDsFromAlertBody(alert.Body) {
+			seen[id] = struct{}{}
+		}
+		return false
+	})
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	if len(seen) == 0 {
+		return nil, errors.New("no node_pool_id found in incident alerts")
 	}
 
-	// there should be only one alert
-	if len(alertDetails) > 1 {
-		logging.Warnf("There should be only one alert on each incident, taking the first result of incident: %s", incidentID)
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids, nil
+}
+
+const nodePoolPattern = `[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?`
+
+var (
+	nodePoolIDRe           = regexp.MustCompile(`^` + nodePoolPattern + `$`)
+	nodePoolIDFromFiringRe = regexp.MustCompile(`(?m)^[ \t]*(?:-[ \t]+)?(?:node_pool_id|nodepool)[ \t]*=[ \t]*(` + nodePoolPattern + `)[ \t]*\r?$`)
+)
+
+func nodePoolIDsFromAlertBody(body map[string]interface{}) []string {
+	details, ok := body["details"].(map[string]interface{})
+	if !ok {
+		return nil
 	}
 
-	for _, a := range alertDetails {
-		a := a
-		// that one alert should have a valid clusterID
-		if a.ClusterID != "" {
-			c.clusterID = &a.ClusterID
-			return *c.clusterID, nil
+	var ids []string
+	if id, ok := details["node_pool_id"].(string); ok && nodePoolIDRe.MatchString(id) {
+		ids = append(ids, id)
+	}
+	switch firing := details["firing"].(type) {
+	case string:
+		for _, match := range nodePoolIDFromFiringRe.FindAllStringSubmatch(firing, -1) {
+			ids = append(ids, match[1])
+		}
+	case []interface{}:
+		for _, item := range firing {
+			alert, ok := item.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			labels, ok := alert["labels"].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if id, ok := labels["node_pool_id"].(string); ok && nodePoolIDRe.MatchString(id) {
+				ids = append(ids, id)
+			}
 		}
 	}
-
-	return "", fmt.Errorf("could not find a clusterID in the given alerts")
+	return ids
 }
 
 // MoveToEscalationPolicy will move the incident's EscalationPolicy to the new EscalationPolicy
@@ -373,28 +430,52 @@ func (c *SdkClient) AddNoteToIncident(incidentID string, noteContent string) err
 
 // GetAlertsForIncident gets all alerts that are part of an incident
 func (c *SdkClient) GetAlertsForIncident(incidentID string) (*[]sdk.IncidentAlert, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), pagerDutyTimeout)
-	defer cancel()
-
-	o := sdk.ListIncidentAlertsOptions{}
-
-	listIncidentAlertsResponse, err := c.sdkClient.ListIncidentAlertsWithContext(ctx, incidentID, o)
-
-	sdkErr := sdk.APIError{}
-	if errors.As(err, &sdkErr) {
-		commonErr := commonErrorHandling(err, sdkErr)
-		if commonErr != nil {
-			return nil, commonErr
-		}
-		if sdkErr.StatusCode == http.StatusNotFound {
-			// this case can happen if the incidentID is not a valid incident (like a number prepended with zeroes)
-			return nil, IncidentNotFoundError{Err: err}
-		}
-	}
+	var alerts []sdk.IncidentAlert
+	err := c.visitIncidentAlerts(incidentID, nil, func(alert sdk.IncidentAlert) bool {
+		alerts = append(alerts, alert)
+		return false
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &listIncidentAlertsResponse.Alerts, nil
+	return &alerts, nil
+}
+
+// visitIncidentAlerts stops fetching pages when visit returns true.
+func (c *SdkClient) visitIncidentAlerts(incidentID string, statuses []string, visit func(sdk.IncidentAlert) bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), pagerDutyTimeout)
+	defer cancel()
+
+	o := sdk.ListIncidentAlertsOptions{Limit: 100, Statuses: statuses}
+	for {
+		response, err := c.sdkClient.ListIncidentAlertsWithContext(ctx, incidentID, o)
+		sdkErr := sdk.APIError{}
+		if errors.As(err, &sdkErr) {
+			commonErr := commonErrorHandling(err, sdkErr)
+			if commonErr != nil {
+				return commonErr
+			}
+			if sdkErr.StatusCode == http.StatusNotFound {
+				// This can happen when the incident ID has leading zeroes.
+				return IncidentNotFoundError{Err: err}
+			}
+		}
+		if err != nil {
+			return err
+		}
+		for _, alert := range response.Alerts {
+			if visit(alert) {
+				return nil
+			}
+		}
+		if !response.More {
+			return nil
+		}
+		if len(response.Alerts) == 0 {
+			return fmt.Errorf("PagerDuty returned an empty alert page with more=true for incident %s", incidentID)
+		}
+		o.Offset += o.Limit
+	}
 }
 
 // GetAlertListDetails will retrieve the required details for a list of alerts and return an array of alertDetails

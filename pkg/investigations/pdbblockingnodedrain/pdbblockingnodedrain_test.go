@@ -204,7 +204,7 @@ func TestCheckDrainingNodes_NoDrainingNodes(t *testing.T) {
 	notes := newTestNotes()
 	inv := &Investigation{}
 
-	result := inv.checkDrainingNodes(context.Background(), k8sClient, notes)
+	result := inv.checkDrainingNodes(context.Background(), k8sClient, notes, nil)
 
 	if result != nil {
 		t.Errorf("expected nil, got %d stalled nodes", len(result))
@@ -222,7 +222,7 @@ func TestCheckDrainingNodes_AllUnderThreshold(t *testing.T) {
 	notes := newTestNotes()
 	inv := &Investigation{}
 
-	result := inv.checkDrainingNodes(context.Background(), k8sClient, notes)
+	result := inv.checkDrainingNodes(context.Background(), k8sClient, notes, nil)
 
 	if result != nil {
 		t.Errorf("expected nil (all under threshold), got %d stalled nodes", len(result))
@@ -240,7 +240,7 @@ func TestCheckDrainingNodes_StalledNode(t *testing.T) {
 	notes := newTestNotes()
 	inv := &Investigation{}
 
-	result := inv.checkDrainingNodes(context.Background(), k8sClient, notes)
+	result := inv.checkDrainingNodes(context.Background(), k8sClient, notes, nil)
 
 	if len(result) != 1 {
 		t.Fatalf("expected 1 stalled node, got %d", len(result))
@@ -264,7 +264,7 @@ func TestCheckDrainingNodes_MixedStalledAndRecent(t *testing.T) {
 	notes := newTestNotes()
 	inv := &Investigation{}
 
-	result := inv.checkDrainingNodes(context.Background(), k8sClient, notes)
+	result := inv.checkDrainingNodes(context.Background(), k8sClient, notes, nil)
 
 	if len(result) != 1 {
 		t.Fatalf("expected 1 stalled node, got %d", len(result))
@@ -291,7 +291,7 @@ func TestCheckDrainingNodes_MultipleStalledNodes(t *testing.T) {
 	notes := newTestNotes()
 	inv := &Investigation{}
 
-	result := inv.checkDrainingNodes(context.Background(), k8sClient, notes)
+	result := inv.checkDrainingNodes(context.Background(), k8sClient, notes, nil)
 
 	if len(result) != 2 {
 		t.Fatalf("expected 2 stalled nodes, got %d", len(result))

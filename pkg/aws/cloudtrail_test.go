@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
 	cloudtrail "github.com/aws/aws-sdk-go-v2/service/cloudtrail"
 	cloudtrailtypes "github.com/aws/aws-sdk-go-v2/service/cloudtrail/types"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"go.uber.org/mock/gomock"
 
 	cadaws "github.com/openshift/configuration-anomaly-detection/pkg/aws"
@@ -160,5 +162,25 @@ func TestCollectCloudTrailEventsReturnsContextErrorFromLookup(t *testing.T) {
 	}
 	if got.Status != "unavailable" || got.StopReason != "timeout" || got.ErrorCategory != "context_canceled" {
 		t.Fatalf("unexpected context cancellation metadata: %+v", got)
+	}
+}
+
+func TestPollInstanceStopTransitionsUsesOriginalSuccessfulStop(t *testing.T) {
+	instanceID := "i-worker"
+	start := time.Now().UTC().Truncate(time.Second)
+	event := func(prev, errCode string, at time.Time) cloudtrailtypes.Event {
+		details := fmt.Sprintf(`{"errorCode":%q,"responseElements":{"instancesSet":{"items":[{"instanceId":"i-worker","previousState":{"name":%q}}]}}}`, errCode, prev)
+		return cloudtrailtypes.Event{EventName: awsv2.String("StopInstances"), EventTime: &at, CloudTrailEvent: &details, Resources: []cloudtrailtypes.Resource{{ResourceName: &instanceID}}}
+	}
+	trail := awsmock.NewMockCloudTrailAPI(gomock.NewController(t))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	trail.EXPECT().LookupEvents(ctx, gomock.Any(), gomock.Any()).Return(&cloudtrail.LookupEventsOutput{Events: []cloudtrailtypes.Event{
+		event("running", "Denied", start.Add(time.Minute)), event("stopping", "", start.Add(time.Second)), event("running", "", start),
+	}}, nil)
+	client := &cadaws.SdkClient{CloudtrailClient: trail}
+	events, err := client.PollInstanceStopTransitions(ctx, []ec2types.Instance{{InstanceId: &instanceID, StateTransitionReason: awsv2.String("User initiated (" + start.Format("2006-01-02 15:04:05 MST") + ")")}}, 1)
+	if err != nil || len(events) != 1 || !events[0].EventTime.Equal(start) {
+		t.Fatalf("expected original transition time, got %d events, error %v", len(events), err)
 	}
 }
