@@ -1,0 +1,18 @@
+{
+  "id": "FIXTURE-RESIZE",
+  "incident_number": 3264186,
+  "title": "ControlPlaneNodesNeedResizingSRE - E2E",
+  "status": "triggered",
+  "service": "CAD Stage",
+  "created_at": "2026-11-20T01:25:27Z",
+  "cluster_id": "2u2qnk18uqg8d4kn50nqgsovfm0il8c6",
+  "html_url": "https://redhat.pagerduty.com/incidents/Q3I6J1GGEZHYS9",
+  "notes": [
+    {
+      "id": "PXMCG5I",
+      "created_at": "2026-11-20T01:25:37Z",
+      "author": "Configuration-Anomaly-Detection User",
+      "content": "🤖 Automated controlplanenodesneedresizing pre-investigation 🤖\n===========================\n✅ No control-plane node is at or above the alert threshold on current usage, so no workload was identified. Current usage is not the eight-hour average. The alert rule drops the node label.\n===========================\n🤖 View the full cluster report:\nosdctl cluster reports get --cluster-id 2u2qnk18uqg8d4kn50nqgsovfm0il8c6 --report-id 3MLlsmhKfOW741YWW8EczK5ilVZ"
+    }
+  ]
+}

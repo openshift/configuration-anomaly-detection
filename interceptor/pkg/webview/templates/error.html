@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · CAD View</title>
+  <link rel="stylesheet" href="/cadview/static/style.css">
+</head>
+<body>
+  <header class="pf-masthead">
+    <a class="pf-brand" href="/cadview">
+      <span class="pf-brand-dot" aria-hidden="true"></span>
+      <span>Red Hat OpenShift</span>
+      <span class="pf-brand-sub">CAD View</span>
+    </a>
+    <div class="pf-masthead-right">
+      <span class="mono">Read-Only Triage</span>
+    </div>
+  </header>
+
+  <nav class="pf-breadcrumb-bar" aria-label="Breadcrumb">
+    <div class="pf-breadcrumb-inner">
+      <a href="/cadview">PagerDuty Incidents</a>
+      <span>&rsaquo;</span>
+      <span>{{.Title}}</span>
+    </div>
+  </nav>
+
+  <main class="pf-main">
+    <div class="pf-card pf-error-card">
+      <div class="pf-labels pf-center pf-mb-12">
+        <span class="pf-label pf-label-triggered">HTTP {{.Code}}</span>
+      </div>
+      <h1>{{.Title}}</h1>
+      <p class="pf-subtitle pf-mb-20">{{.Message}}</p>
+      <form class="pf-toolbar-group pf-center pf-mb-20" method="get" action="/cadview">
+        <input class="pf-input" type="text" name="id" placeholder="Try another Incident ID (e.g. Q3I6J1GGEZHYS9)" aria-label="Incident ID">
+        <button class="pf-btn pf-btn-primary" type="submit">Open Incident</button>
+      </form>
+      <a class="pf-btn" href="/cadview">&larr; Back to PagerDuty Incidents</a>
+    </div>
+  </main>
+</body>
+</html>
