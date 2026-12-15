@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	machineutil "github.com/openshift/configuration-anomaly-detection/pkg/investigations/utils/machine"
 	nodeutil "github.com/openshift/configuration-anomaly-detection/pkg/investigations/utils/node"
 	k8sclient "github.com/openshift/configuration-anomaly-detection/pkg/k8s"
+	"github.com/openshift/configuration-anomaly-detection/pkg/logging"
 	"github.com/openshift/configuration-anomaly-detection/pkg/notewriter"
 	"github.com/openshift/configuration-anomaly-detection/pkg/ocm"
 	"github.com/openshift/configuration-anomaly-detection/pkg/types"
@@ -50,6 +53,19 @@ type Investigation struct {
 	recommendations investigationRecommendations
 	// scpMisconfigured is true when a misconfigured SCP prevents AWS access (e.g. runInstances)
 	scpMisconfigured bool
+	// stalledDrains maps the name of each healthcheck-managed node whose drain has stalled to how
+	// long it has been draining
+	stalledDrains map[string]time.Duration
+	// drainBlockers maps a stalled node's name to the PodDisruptionBudget(s) holding its drain open
+	drainBlockers map[string][]drainBlocker
+	// customerBlockers holds the blockers caused by a customer-managed workload, which the SOP
+	// remediates by servicelog. See Run() for how those are surfaced
+	customerBlockers []drainBlocker
+	// notReadyNodesFound is true when at least one healthcheck-managed node is not Ready, which is
+	// what makes a pull secret check worth running
+	notReadyNodesFound bool
+	// drainLogs reads the machine-controller log. Overridden in tests
+	drainLogs drainLogFetcher
 }
 
 // Run investigates the MachineHealthCheckUnterminatedShortCircuitSRE alert
@@ -77,6 +93,13 @@ func (i *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 	i.notes = r.Notes
 	i.recommendations = investigationRecommendations{}
 	i.scpMisconfigured = false
+	i.stalledDrains = map[string]time.Duration{}
+	i.drainBlockers = map[string][]drainBlocker{}
+	i.customerBlockers = nil
+	if i.drainLogs == nil {
+		i.drainLogs = defaultDrainLogFetcher{}
+	}
+	i.notReadyNodesFound = false
 
 	targetMachines, err := i.getMachinesFromFailingMHC(ctx)
 	if err != nil {
@@ -90,6 +113,12 @@ func (i *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 		)
 		return result, nil
 	}
+
+	// Evaluate the drain state of every node managed by the short-circuited healthcheck(s) up front.
+	// A node can sit stalled mid-drain without its machine ever carrying a DeletionTimestamp -
+	// cluster-autoscaler scale-down and `oc scale machineset --replicas=0` both produce that shape -
+	// so this cannot be driven off the deleting-machine path alone.
+	i.investigateDrainBlockers(ctx, targetMachines)
 
 	problemMachines, err := i.InvestigateMachines(ctx, targetMachines)
 	if err != nil {
@@ -121,6 +150,13 @@ func (i *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 		}
 	}
 
+	// A pull secret that no longer matches OCM stops the kubelet pulling images, which is one of the
+	// ways a group of nodes goes NotReady at once and short-circuits the healthcheck. Only worth the
+	// extra API calls once we know some node is actually NotReady.
+	if i.notReadyNodesFound {
+		i.validatePullSecret(r)
+	}
+
 	if i.scpMisconfigured {
 		i.notes.AppendWarning("a misconfigured SCP is denying ec2:RunInstances; a service log has been sent to the customer to review the AWS permissions required to manage cluster instances")
 		result.Actions = append(
@@ -137,6 +173,34 @@ func (i *Investigation) Run(rb investigation.ResourceBuilder) (investigation.Inv
 		i.notes.AppendWarning("%s", i.recommendations.summarize())
 	} else {
 		i.notes.AppendSuccess("no recommended actions to take against cluster")
+	}
+
+	// Per the SOP, a customer-managed workload blocking a drain - whether via a disruption budget or
+	// by refusing to terminate - is remediated by servicelog rather than by SRE touching it.
+	//
+	// CAD hands the responder the command instead of sending the servicelog itself, so the detection
+	// can be checked against real incidents before CAD is allowed to message customers directly.
+	// Setting CAD_EXPERIMENTAL_ENABLED sends it automatically instead; make that the default once the
+	// detection has been confirmed accurate.
+	if len(i.customerBlockers) > 0 {
+		sendAutomatically, _ := strconv.ParseBool(os.Getenv("CAD_EXPERIMENTAL_ENABLED"))
+		for _, blocker := range i.customerBlockers {
+			if !sendAutomatically {
+				i.notes.AppendAutomation(
+					"CAD has not sent this service log. To notify the customer, run:\n\n%s\n",
+					blocker.serviceLogCommand(r.Cluster.ID()),
+				)
+				continue
+			}
+			sl := blocker.serviceLog()
+			result.Actions = append(
+				result.Actions,
+				executor.NewServiceLogAction(sl.Severity, sl.Summary).
+					WithDescription(sl.Description).
+					WithServiceName(sl.ServiceName).
+					Build(),
+			)
+		}
 	}
 
 	result.Actions = append(
@@ -291,10 +355,7 @@ func (i *Investigation) investigateDeletingMachine(ctx context.Context, machine 
 		return fmt.Errorf("failed to retrieve node for machine %q: %w", machine.Name, err)
 	}
 
-	stuck, duration := checkForStuckDrain(node)
-	if stuck {
-		notes := fmt.Sprintf("node %q found to be stuck draining for %s", node.Name, duration.Truncate(time.Second).String())
-		i.recommendations.addRecommendation(recommendationInvestigateNode, node.Name, notes)
+	if i.recommendStuckDrain(node.Name) {
 		return nil
 	}
 
@@ -303,26 +364,107 @@ func (i *Investigation) investigateDeletingMachine(ctx context.Context, machine 
 	return nil
 }
 
-// checkForStuckDrain makes a best-effort approximation at whether a node is stuck draining a specific pod
-func checkForStuckDrain(node corev1.Node) (bool, *time.Duration) {
-	if len(node.Spec.Taints) == 0 {
-		return false, nil
+// investigateDrainBlockers determines which of the healthcheck's nodes are stalled mid-drain, and
+// which PodDisruptionBudget - if any - is holding each one open.
+//
+// Results are cached on the Investigation so the per-machine and per-node passes can report them
+// without re-querying the API, and so a node is never reported twice.
+func (i *Investigation) investigateDrainBlockers(ctx context.Context, machines []machinev1beta1.Machine) {
+	nodes, err := machineutil.GetNodesForMachines(ctx, i.k8scli, machines)
+	if err != nil {
+		i.notes.AppendWarning("failed to retrieve nodes while checking for stalled drains: %v", err)
+		return
 	}
 
-	// FIXME: What happens if we have multiple NoSchedule taints?
-	taints := nodeutil.FindNoScheduleTaints(node)
-	for _, taint := range taints {
-		// TODO - Once CAD can access on-cluster metrics, we can query the `pods_preventing_node_drain` metric from prometheus
-		// to more accurately gauge if a node is truly stuck deleting, and what pod is causing it
-		if taint.TimeAdded == nil {
-			continue
-		}
-		drainDuration := time.Since(taint.TimeAdded.Time)
-		if drainDuration > 10*time.Minute {
-			return true, &drainDuration
+	stalled := []corev1.Node{}
+	for _, node := range nodes {
+		if duration, isStalled := stalledDrainDuration(node); isStalled {
+			i.stalledDrains[node.Name] = duration
+			stalled = append(stalled, node)
 		}
 	}
-	return false, nil
+	if len(stalled) == 0 {
+		return
+	}
+
+	// Ask the drainer itself what it is stuck on, following the "Check if the node is failing to
+	// complete drain" step of the KubeNodeUnschedulableSRE SOP. This is direct evidence rather than
+	// an inference drawn from PDB status and pod placement.
+	log, err := i.drainLogs.fetch(ctx, i.k8scli)
+	if err != nil {
+		i.notes.AppendWarning("could not read the machine-controller log to determine what is blocking the stalled drain(s): %v", err)
+		return
+	}
+
+	blocker, found := parseEvictionBlocker(log)
+	if !found {
+		// The drain is stalled but the drainer never reported a disruption budget, so something else
+		// is holding it open. recommendStuckDrain says as much.
+		return
+	}
+
+	// Attribute the finding to a node and, for a disruption budget, name the PDB that refused the
+	// eviction - the log does not say which one.
+	resolved, named, err := resolveBlocker(ctx, i.k8scli, blocker)
+	if err != nil {
+		i.notes.AppendWarning("machine-controller reports a blocked drain, but the cause could not be fully identified: %v", err)
+	}
+	if !named {
+		// Still worth reporting: the log already proved the drain is blocked.
+		logging.Infof("could not fully resolve the %s blocker for pod %q in %q", resolved.Kind, blocker.Pod, blocker.Namespace)
+	}
+
+	// The pod's own .spec.nodeName attributes the finding exactly. Only fall back to reporting it
+	// against every stalled node if the pod could not be read, or sits on a node we did not flag.
+	for _, node := range stalled {
+		if resolved.Node != "" && resolved.Node != node.Name {
+			continue
+		}
+		attributed := resolved
+		attributed.Node = node.Name
+		i.drainBlockers[node.Name] = append(i.drainBlockers[node.Name], attributed)
+	}
+}
+
+// recommendStuckDrain records a recommendation for a node whose drain has stalled, naming the
+// blocking PodDisruptionBudget where one was found.
+//
+// It reports whether the node was stalled at all, so callers can fall through to their own
+// diagnosis when it was not.
+func (i *Investigation) recommendStuckDrain(nodeName string) bool {
+	duration, stalled := i.stalledDrains[nodeName]
+	if !stalled {
+		return false
+	}
+
+	blockers := i.drainBlockers[nodeName]
+	if len(blockers) == 0 {
+		notes := fmt.Sprintf(
+			"drain stalled for %s, but machine-controller did not report a failing eviction. Something else is holding the drain open: check for a volume that will not detach, or an unresponsive kubelet. See the 'Check if the node is failing to complete drain' section of the KubeNodeUnschedulableSRE SOP",
+			duration.Truncate(time.Second),
+		)
+		i.recommendations.addRecommendation(recommendationInvestigateNode, nodeName, notes)
+		return true
+	}
+
+	for _, blocker := range blockers {
+		if blocker.IsPlatformManaged {
+			action := recommendationPlatformPDBBlockingDrain
+			if blocker.Kind == blockerPod {
+				action = recommendationPlatformPodBlockingDrain
+			}
+			i.recommendations.addRecommendation(action, nodeName, blocker.summarize(duration))
+			continue
+		}
+
+		action := recommendationCustomerPDBBlockingDrain
+		if blocker.Kind == blockerPod {
+			action = recommendationCustomerPodBlockingDrain
+		}
+		i.recommendations.addRecommendation(action, nodeName, blocker.summarize(duration))
+		i.customerBlockers = append(i.customerBlockers, blocker)
+	}
+	return true
 }
 
 // InvestigateNodes examines the provided nodes and returns recommended actions, if any are needed
@@ -345,6 +487,12 @@ func (i *Investigation) InvestigateNode(node corev1.Node) {
 		return
 	}
 
+	// A node stalled mid-drain is usually still Ready, and the drain is the more specific and more
+	// actionable finding, so it takes precedence over the Ready condition below.
+	if i.recommendStuckDrain(node.Name) {
+		return
+	}
+
 	ready, found := nodeutil.FindReadyCondition(node)
 	if !found {
 		notes := "found no 'Ready' .Status.Condition for the node"
@@ -353,6 +501,7 @@ func (i *Investigation) InvestigateNode(node corev1.Node) {
 	}
 
 	if ready.Status != corev1.ConditionTrue {
+		i.notReadyNodesFound = true
 		lastCheckinElapsed := time.Since(ready.LastHeartbeatTime.Time).Truncate(time.Second)
 		statusDesc := "Unknown"
 		if ready.Status == corev1.ConditionFalse {

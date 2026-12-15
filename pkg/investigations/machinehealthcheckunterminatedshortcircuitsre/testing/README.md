@@ -63,6 +63,47 @@ MACHINESET=$(oc get machines -A -o json | jq --arg NODE "${NODE}" -r '.items[] |
 oc scale machineset/${MACHINESET} --replicas=0 -n openshift-machine-api
 ```
 
+Once the node has carried the `node.kubernetes.io/unschedulable` taint for more than 10 minutes, CAD
+reads the machine-controller log — the same check as the ["Check if the node is failing to complete
+drain"](https://github.com/openshift/ops-sop/blob/master/v4/alerts/KubeNodeUnschedulableSRE.md)
+step of the KubeNodeUnschedulableSRE SOP:
+
+```sh
+oc logs -n openshift-machine-api $(oc get po -l k8s-app=controller --no-headers -n openshift-machine-api | awk '{ print $1 }') \
+  --tail 150 --timestamps -c machine-controller | grep "${MACHINE}\|evicting pod"
+```
+
+When that log shows an eviction refused by a disruption budget, CAD resolves which PDB it was (a
+namespace-scoped lookup, since the eviction error does not name it) and reports it under the *"send
+a service log: a customer-managed PodDisruptionBudget is blocking the drain of the following nodes"*
+heading, naming the PDB (`default/test-cad`), its constraint (`maxUnavailable: 0`), the pod, and
+quoting the log line as evidence.
+
+If instead the log shows a pod that was evicted but never terminated, CAD follows the SOP's other
+branch and offers the
+[`customer_pod_preventing_drain`](https://github.com/openshift/managed-notifications/blob/master/osd/customer_pod_preventing_drain.json)
+command. Note that template takes `POD` and `NAMESPACE` only — no `NODE`.
+
+If both appear in the window, the disruption budget wins: it is the more specific finding, and a
+termination timeout is often its downstream symptom.
+
+If the log cannot be read at all, CAD reports the stalled drain without claiming a cause.
+
+Note that this works regardless of whether the machine carries a `.metadata.deletionTimestamp`: the
+`oc scale machineset` path above leaves the node stalled mid-drain without the machine ever being
+marked for deletion.
+
+CAD does not send the
+[`customer_pdb_preventing_drain`](https://github.com/openshift/managed-notifications/blob/master/osd/customer_pdb_preventing_drain.json)
+service log itself. It appends the `osdctl servicelog post` command with `NODE`, `POD` and
+`NAMESPACE` already filled in, for the responder to review and run — so the detection can be checked
+against real incidents before CAD messages customers directly. Set `CAD_EXPERIMENTAL_ENABLED=true` to
+have CAD send it automatically instead.
+
+To verify the precision fix, confirm that a node carrying an *unrelated* `NoSchedule` taint (for
+example a `dedicated` taint set by the customer) is **not** reported as draining — only the cordon
+taint counts.
+
 ### Machines in `Failed` phase
 
 Having several machines in a `Failed` state still violates a `MachineHealthCheck`'s `.status.maxUnhealthy`, despite the machines not having any corresponding nodes to check against.
