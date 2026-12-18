@@ -4,45 +4,45 @@ go 1.26.0
 
 require (
 	github.com/PagerDuty/go-pagerduty v1.8.0
-	github.com/aws/aws-sdk-go-v2 v1.47.5
-	github.com/aws/aws-sdk-go-v2/config v1.33.12
-	github.com/aws/aws-sdk-go-v2/credentials v1.20.12
-	github.com/aws/aws-sdk-go-v2/service/bedrockagentcore v1.30.0
-	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.57.1
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.316.1
-	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing v1.35.1
-	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.57.0
-	github.com/aws/aws-sdk-go-v2/service/route53 v1.64.1
-	github.com/aws/aws-sdk-go-v2/service/sts v1.51.6
+	github.com/aws/aws-sdk-go-v2 v1.50.0
+	github.com/aws/aws-sdk-go-v2/config v1.34.0
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.0
+	github.com/aws/aws-sdk-go-v2/service/bedrockagentcore v1.64.0
+	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.67.0
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.355.0
+	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing v1.44.0
+	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.68.0
+	github.com/aws/aws-sdk-go-v2/service/route53 v1.75.0
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.0
 	github.com/go-logr/logr v1.4.4
-	github.com/onsi/gomega v1.44.0
-	github.com/openshift-online/ocm-common v0.0.45
-	github.com/openshift-online/ocm-sdk-go v0.1.520
-	github.com/openshift/api v0.0.0-20260715165912-72066cc9718b
-	github.com/openshift/aws-account-operator/api v0.0.0-20260715193156-7d7584629a89
-	github.com/openshift/backplane-api v0.0.0-20261019192131-62bd35e29175
-	github.com/openshift/backplane-cli v1.1.0
+	github.com/onsi/gomega v1.45.1
+	github.com/openshift-online/ocm-common v0.0.51
+	github.com/openshift-online/ocm-sdk-go v0.1.522
+	github.com/openshift/api 38395b121464
+	github.com/openshift/aws-account-operator/api v0.0.0-20261214162347-d718c19a33dd
+	github.com/openshift/backplane-api v0.0.0-20261126171126-ebb5604261a3
+	github.com/openshift/backplane-cli v1.1.1
 	github.com/openshift/hive/apis v0.0.0-20260430175100-52fd62d6be80
-	github.com/openshift/osd-network-verifier v1.7.0
-	github.com/openshift/osde2e-common v0.0.0-20260715193750-0fe85ac791d2
+	github.com/openshift/osd-network-verifier v1.8.0
+	github.com/openshift/osde2e-common v0.0.0-20261009161925-ad86af2152ac
 	github.com/pkg/sftp v1.13.11
-	github.com/prometheus/client_golang v1.24.1
-	github.com/prometheus/common v0.70.1
+	github.com/prometheus/client_golang v1.25.0
+	github.com/prometheus/common v0.74.0
 	github.com/segmentio/ksuid v1.0.4
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
-	github.com/tektoncd/triggers v0.36.0
+	github.com/tektoncd/triggers v0.37.5
 	go.uber.org/mock v0.6.0
 	go.uber.org/zap v1.28.0
-	golang.org/x/crypto v0.61.0
-	google.golang.org/grpc v1.85.1
+	golang.org/x/crypto v0.62.0
+	google.golang.org/grpc v1.86.0
 	gopkg.in/yaml.v3 v3.0.1
-	k8s.io/api v0.36.2
-	k8s.io/apimachinery v0.36.2
-	k8s.io/client-go v0.36.2
-	k8s.io/kubectl v0.36.2
+	k8s.io/api v0.37.4
+	k8s.io/apimachinery v0.37.4
+	k8s.io/client-go v0.37.4
+	k8s.io/kubectl v0.37.4
 	knative.dev/pkg v0.0.0-20260318013857-98d5a706d4fd
-	sigs.k8s.io/controller-runtime v0.24.1
+	sigs.k8s.io/controller-runtime v0.25.3
 )
 
 require (
@@ -219,7 +219,7 @@ require (
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
-	github.com/onsi/ginkgo/v2 v2.33.1
+	github.com/onsi/ginkgo/v2 v2.38.0
 	golang.org/x/sys v0.51.0 // indirect
 	gotest.tools/v3 v3.5.2
 )
