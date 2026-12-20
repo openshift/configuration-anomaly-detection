@@ -277,7 +277,7 @@ func (c *SdkClient) RetrieveClusterID() (string, error) {
 		return "", err
 	}
 	if clusterID == "" {
-		return "", errors.New("could not find a clusterID in the given alerts")
+		return "", ErrClusterIDNotFound
 	}
 	c.clusterID = &clusterID
 	return clusterID, nil

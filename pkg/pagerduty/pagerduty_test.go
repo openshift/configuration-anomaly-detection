@@ -417,7 +417,7 @@ var _ = Describe("Pagerduty", func() {
 					// Act
 					_, err := p.RetrieveClusterID()
 					// Assert
-					Expect(err).Should(HaveOccurred())
+					Expect(err).Should(BeIdenticalTo(ErrClusterIDNotFound))
 				})
 			})
 			When("[HCPNodepoolUpgradeDelay] the JSON firing field groups several alerts", func() {
