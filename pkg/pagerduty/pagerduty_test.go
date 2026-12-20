@@ -15,7 +15,7 @@ import (
 var _ = Describe("Firing cluster IDs", func() {
 	DescribeTable("returns the first valid candidate or the format-specific error",
 		func(ids []string, want string) {
-			var entries []interface{}
+			entries := make([]interface{}, 0, len(ids))
 			var text string
 			for _, id := range ids {
 				entries = append(entries, map[string]interface{}{"labels": map[string]interface{}{"cluster_id": id}})
