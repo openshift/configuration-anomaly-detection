@@ -32,6 +32,12 @@ var shortNameToInvestigation = map[string]string{
 	"describe-nodes":           "describenodes",
 	"cluster-health-check":     "clusterhealthcheck",
 	"upgrade-cp-timeout":       "upgradecontrolplaneupgradetimeoutsre",
+	"co-down-hcp":              "clusteroperatordownhcp",
+	"cp-nodes-resize":          "controlplanenodesneedresizing",
+	"cebb":                     "consoleerrorbudgetburn",
+	"expired-certs":            "expiredcertificates",
+	"pdb-blocking-drain":       "pdbblockingnodedrain",
+	"infra-nodes-resize":       "infranodesneedresizingsre",
 }
 
 type ManualController struct {
