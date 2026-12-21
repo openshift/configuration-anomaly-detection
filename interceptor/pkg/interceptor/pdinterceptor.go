@@ -221,7 +221,7 @@ func (pdi *interceptorHandler) process(ctx context.Context, r *triggersv1.Interc
 	// AI fallback: if ai_agent is configured, allow the pipeline to run for AI investigation
 	if pdi.cfg != nil && pdi.cfg.AIAgent != nil {
 		logging.Infof("No alert match, but AI agent configured — checking cluster existence")
-		resp := clusterExists(pdClient, ocmClient)
+		resp := checkAICluster(pdClient, ocmClient)
 		if resp != nil {
 			return resp
 		}
@@ -259,13 +259,16 @@ func continueWithEncodedPayload(body string) *triggersv1.InterceptorResponse {
 	}
 }
 
-// clusterExists retrieves the cluster ID from PagerDuty and verifies it
-// exists in OCM. It returns the cluster ID on success, or a short-circuit
-// InterceptorResponse (Continue: false) on failure.
-func clusterExists(pdClient pagerduty.Client, ocmClient ocm.Client) *triggersv1.InterceptorResponse {
+// checkAICluster stops the AI pipeline if the cluster cannot be verified.
+// Only a completed lookup with no usable ID warrants immediate escalation.
+func checkAICluster(pdClient pagerduty.Client, ocmClient ocm.Client) *triggersv1.InterceptorResponse {
 	clusterID, err := pdClient.RetrieveClusterID()
 	if err != nil {
-		logging.Warnf("Could not retrieve cluster id from PD incident")
+		if errors.Is(err, pagerduty.ErrClusterIDNotFound) {
+			escalateUnsupportedAlert(pdClient)
+		} else {
+			logging.Warnf("Could not retrieve cluster id from PD incident")
+		}
 		return &triggersv1.InterceptorResponse{Continue: false}
 	}
 

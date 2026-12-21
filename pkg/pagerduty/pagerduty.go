@@ -277,7 +277,7 @@ func (c *SdkClient) RetrieveClusterID() (string, error) {
 		return "", err
 	}
 	if clusterID == "" {
-		return "", errors.New("could not find a clusterID in the given alerts")
+		return "", ErrClusterIDNotFound
 	}
 	c.clusterID = &clusterID
 	return clusterID, nil
@@ -603,7 +603,7 @@ func parseClusterIdFromFiringList(firing []interface{}) (string, error) {
 		if !ok {
 			continue
 		}
-		if id, ok := labels["cluster_id"].(string); ok && id != "" {
+		if id, ok := labels["cluster_id"].(string); ok && utils.IsValidClusterIdentifier(id) {
 			return id, nil
 		}
 	}
@@ -611,12 +611,18 @@ func parseClusterIdFromFiringList(firing []interface{}) (string, error) {
 }
 
 func parseClusterIdFromFiringText(firing string) (string, error) {
-	match := clusterIDFromFiringRe.FindStringSubmatch(firing)
-	idIdx := clusterIDFromFiringRe.SubexpIndex("id")
-	if idIdx < 0 || idIdx >= len(match) {
-		return "", errors.New("no cluster_id found in firing field")
+	idIdx := 2 * clusterIDFromFiringRe.SubexpIndex("id")
+	for {
+		match := clusterIDFromFiringRe.FindStringSubmatchIndex(firing)
+		if match == nil {
+			return "", errors.New("no cluster_id found in firing field")
+		}
+		id := firing[match[idIdx]:match[idIdx+1]]
+		if utils.IsValidClusterIdentifier(id) {
+			return id, nil
+		}
+		firing = firing[match[1]:]
 	}
-	return match[idIdx], nil
 }
 
 // extractAlertDetails will extract required details from a sdk.IncidentAlert

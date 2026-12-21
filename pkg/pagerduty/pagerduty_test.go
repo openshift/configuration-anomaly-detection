@@ -12,6 +12,33 @@ import (
 	sdk "github.com/PagerDuty/go-pagerduty"
 )
 
+var _ = Describe("Firing cluster IDs", func() {
+	DescribeTable("returns the first valid candidate or the format-specific error",
+		func(ids []string, want string) {
+			entries := make([]interface{}, 0, len(ids))
+			var text string
+			for _, id := range ids {
+				entries = append(entries, map[string]interface{}{"labels": map[string]interface{}{"cluster_id": id}})
+				text += "cluster_id = " + id + "\n"
+			}
+
+			listID, listErr := parseClusterIdFromFiringList(entries)
+			textID, textErr := parseClusterIdFromFiringText(text)
+			Expect(listID).To(Equal(want))
+			Expect(textID).To(Equal(want))
+			if want == "" {
+				Expect(listErr).To(MatchError("no cluster_id label found in JSON firing field"))
+				Expect(textErr).To(MatchError("no cluster_id found in firing field"))
+			} else {
+				Expect(listErr).NotTo(HaveOccurred())
+				Expect(textErr).NotTo(HaveOccurred())
+			}
+		},
+		Entry("skips invalid candidates", []string{"bad%", "<none>", "cluster-1", "cluster-2"}, "cluster-1"),
+		Entry("rejects all invalid candidates", []string{"bad%", "<none>"}, ""),
+	)
+})
+
 var _ = Describe("Pagerduty", func() {
 	var (
 		mux                *http.ServeMux
@@ -417,7 +444,7 @@ var _ = Describe("Pagerduty", func() {
 					// Act
 					_, err := p.RetrieveClusterID()
 					// Assert
-					Expect(err).Should(HaveOccurred())
+					Expect(err).Should(BeIdenticalTo(ErrClusterIDNotFound))
 				})
 			})
 			When("[HCPNodepoolUpgradeDelay] the JSON firing field groups several alerts", func() {
