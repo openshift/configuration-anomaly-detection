@@ -21,8 +21,9 @@ import (
 // guaranteed to stay that way.
 type trackingPDClient struct {
 	pagerduty.Client
-	mu        sync.Mutex
-	escalated bool
+	mu             sync.Mutex
+	escalated      bool
+	lastSkipReason string
 }
 
 func newTrackingPDClient(client pagerduty.Client) *trackingPDClient {
@@ -37,9 +38,10 @@ func (t *trackingPDClient) EscalateIncident() error {
 		return nil
 	}
 	if err := t.Client.EscalateIncident(); err != nil {
-		return suppressEscalationSkip(err)
+		return t.suppressEscalationSkip(err)
 	}
 	t.escalated = true
+	t.lastSkipReason = ""
 	return nil
 }
 
@@ -54,19 +56,29 @@ func (t *trackingPDClient) EscalateIncidentWithNote(note string) error {
 		return t.AddNote(note)
 	}
 	if err := t.Client.EscalateIncidentWithNote(note); err != nil {
-		return suppressEscalationSkip(err)
+		return t.suppressEscalationSkip(err)
 	}
 	t.escalated = true
+	t.lastSkipReason = ""
 	return nil
 }
 
-func suppressEscalationSkip(err error) error {
+func (t *trackingPDClient) suppressEscalationSkip(err error) error {
 	var skipped *pagerduty.EscalationSkippedError
 	if errors.As(err, &skipped) {
+		t.lastSkipReason = skipped.Reason
 		logging.Infof("PagerDuty escalation skipped: %v", err)
 		return nil
 	}
 	return err
+}
+
+// LastEscalationSkipReason reports why the most recent escalation was skipped
+// in this process, or "" if no escalation was skipped.
+func (t *trackingPDClient) LastEscalationSkipReason() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.lastSkipReason
 }
 
 // HasEscalated reports whether this tracker observed a successful escalation

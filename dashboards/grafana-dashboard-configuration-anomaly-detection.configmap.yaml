@@ -1404,7 +1404,7 @@ data:
             "type": "prometheus",
             "uid": "${cad_ds}"
           },
-          "description": "Approximate number of must-gather attempts started within the selected range that never reported an outcome, e.g. OOM-killed or timed-out pods. Computed as starts in range - outcomes in range (clamped at 0), so attempts spanning the range boundaries skew the value: attempts still running at range end are counted, and outcomes of attempts started before the range offset it. An attempt can take up to ~7h, so use ranges much longer than that.",
+          "description": "Approximate number of must-gather attempts started within the selected range that never reported a started-phase outcome, e.g. OOM-killed or timed-out pods. Computed as starts in range - outcomes with phase!=gate in range (clamped at 0), so gate skips do not count against it and outcomes recorded before the phase label existed still count. Attempts spanning the range boundaries skew the value: attempts still running at range end are counted, and outcomes of attempts started before the range offset it. An attempt can take up to ~9h, so use ranges much longer than that.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -1456,7 +1456,7 @@ data:
                 "uid": "${cad_ds}"
               },
               "editorMode": "code",
-              "expr": "clamp_min(sum by (source) (increase(cad_investigate_must_gather_started_total[$__range])) - (sum by (source) (increase(cad_investigate_must_gather_outcome_total[$__range])) OR sum by (source) (increase(cad_investigate_must_gather_started_total[$__range])) * 0), 0)",
+              "expr": "clamp_min(sum by (source) (increase(cad_investigate_must_gather_started_total[$__range])) - (sum by (source) (increase(cad_investigate_must_gather_outcome_total{phase!=\"gate\"}[$__range])) OR sum by (source) (increase(cad_investigate_must_gather_started_total[$__range])) * 0), 0)",
               "instant": true,
               "legendFormat": "{{source}}",
               "range": false,

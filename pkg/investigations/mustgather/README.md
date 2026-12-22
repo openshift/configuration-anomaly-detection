@@ -6,7 +6,7 @@ Automated collection and upload of OpenShift must-gather diagnostics for ROSA cl
 
 The mustgather investigation automates the process of collecting cluster diagnostics using `oc adm must-gather` and uploading them to the Red Hat SFTP server. This reduces manual SRE effort when diagnosing cluster issues by providing immediate access to comprehensive diagnostic data.
 
-**Trigger**: PagerDuty alert with title "CreateMustGather"
+**Trigger**: PagerDuty alert with title "CreateMustGather" (legacy), or the dedicated sampled collector (`cadctl collect-must-gather` / `cad-mustgather-pipeline`)
 **Clusters**: ROSA classic and HCP (Hypershift)
 **Status**: In production (sampled)
 
@@ -79,9 +79,45 @@ The investigation uses separate context timeouts for different operations:
 |-----------|---------|--------|
 | SFTP credential fetch | 30 seconds | Fast HTTP API call |
 | SFTP upload | 6 hours | Slow server (~10 MB/min), large files possible |
-| Must-gather collection | None | Depends on cluster size (typically 2-10 minutes) |
+| Must-gather collection | collector: 2h; legacy: oc default 10m | The collector sets `oc adm must-gather --timeout`; the legacy 30m PipelineRun keeps oc's default so a slow gather fails cleanly instead of being killed by Tekton |
 
 The SFTP upload uses a custom `copyWithContext()` implementation that checks context cancellation between 32KB chunks, allowing graceful termination of long-running uploads.
+
+### Classic cluster concurrency lock
+
+Classic must-gathers are serialized with a `coordination.k8s.io` Lease in the
+target cluster's `default` namespace:
+
+```text
+cad-must-gather-lock-<cluster-id>
+```
+
+The Lease is created atomically before collection and deleted as soon as
+`oc adm must-gather` returns, before tarball creation and SFTP upload. A second
+must-gather for the same classic cluster skips with `must_gather_in_progress`.
+
+The Lease is never renewed, so its duration (10h) exceeds the collector
+PipelineRun timeout (9h): `oc adm must-gather --timeout` does not bound the copy
+phase, so a live collector must not lose the Lease mid-gather. If the collector
+pod is OOM-killed while gathering, the Lease expires naturally after 10h, and
+must-gathers for that cluster are skipped until then. The OOM kill also skips
+`oc`'s own cleanup, so the temporary `openshift-must-gather-*` namespace it
+created on the customer cluster may remain and must be deleted manually.
+Deleting the namespace also removes its `cluster-admin` ClusterRoleBinding,
+which is owned by the namespace. The Lease name does not collide with the
+`openshift-must-gather-` prefix used by HCP. HCP uses the management-cluster
+namespace wait instead.
+
+If the Lease API is forbidden or unavailable, the investigation skips the run
+with `status=skipped, reason=lock_acquire_failed` and adds a PD note. It does
+not collect and does not escalate. The failure is also counted in
+`must_gather_lock_failed_total{reason="forbidden|unauthorized|timeout|unavailable|other"}`,
+so a persistent RBAC problem is alertable without paging the customer incident.
+Connection errors to the cluster API (connection refused, DNS failure, down
+backplane proxy) and the missing-client/empty-cluster-ID cases fall into
+`other`; a sustained `other` rate is also alertable.
+This is a deliberate change from the legacy CreateMustGather behavior, which
+previously proceeded unlocked.
 
 ### SFTP Upload Details
 
@@ -134,6 +170,23 @@ The investigation requires no additional configuration beyond standard CAD envir
 ```bash
 export CAD_EXPERIMENTAL_ENABLED=true
 ```
+
+### Retiring the CreateMustGather alert
+
+While both paths are deployed, the sampling interceptor never samples
+`CreateMustGather` incidents or alerts whose chain contains `mustgather`, and
+the classic Lease / HCP namespace wait serialize the two paths per cluster.
+
+Retire the legacy path in this order:
+
+1. Stop the `CreateMustGather` Prometheus alert and its PagerDuty routing.
+2. Only then remove the `CreateMustGather` entry from the investigation config.
+   If the alert still reaches CAD without a config entry, the main interceptor
+   treats it as unmapped: it is escalated to SRE as "no automation implemented",
+   or handed to the AI investigation if `ai_agent` is configured.
+
+The sampled collector skips HCP clusters unless `CAD_MUSTGATHER_ENABLE_HCP` is
+`true`, so enable it before retirement to keep HCP coverage.
 
 ## Integration Testing
 

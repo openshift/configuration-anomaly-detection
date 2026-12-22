@@ -9,6 +9,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/openshift/configuration-anomaly-detection/pkg/investigations/investigation"
+	"github.com/openshift/configuration-anomaly-detection/pkg/pagerduty"
 	pdmock "github.com/openshift/configuration-anomaly-detection/pkg/pagerduty/mock"
 )
 
@@ -44,6 +45,17 @@ func TestTrackingPDClient(t *testing.T) {
 		tracked := newTrackingPDClient(mockClient)
 		require.NoError(t, tracked.EscalateIncidentWithNote("reason"))
 		assert.True(t, tracked.HasEscalated())
+	})
+
+	t.Run("a guard skip stores the reason and is not tracked", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		mockClient := pdmock.NewMockClient(ctrl)
+		mockClient.EXPECT().EscalateIncident().Return(&pagerduty.EscalationSkippedError{Reason: "prior responder handling"})
+
+		tracked := newTrackingPDClient(mockClient)
+		require.NoError(t, tracked.EscalateIncident())
+		assert.False(t, tracked.HasEscalated())
+		assert.Equal(t, "prior responder handling", tracked.LastEscalationSkipReason())
 	})
 
 	t.Run("a failed escalation is not tracked", func(t *testing.T) {

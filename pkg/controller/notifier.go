@@ -14,6 +14,8 @@ type incidentNotifier interface {
 	EscalateWithNote(note string) error
 	AttachToBuilder(builder investigation.ResourceBuilder)
 	HasPagerDuty() bool
+	HasEscalated() bool
+	LastEscalationSkipReason() string
 }
 
 // pdIncidentNotifier wraps a real PagerDuty client.
@@ -45,6 +47,14 @@ func (n *pdIncidentNotifier) HasPagerDuty() bool {
 	return true
 }
 
+func (n *pdIncidentNotifier) HasEscalated() bool {
+	return n.client.HasEscalated()
+}
+
+func (n *pdIncidentNotifier) LastEscalationSkipReason() string {
+	return n.client.LastEscalationSkipReason()
+}
+
 // noopIncidentNotifier is used by ManualController where no PagerDuty client exists.
 type noopIncidentNotifier struct{}
 
@@ -71,4 +81,12 @@ func (n *noopIncidentNotifier) AttachToBuilder(_ investigation.ResourceBuilder) 
 
 func (n *noopIncidentNotifier) HasPagerDuty() bool {
 	return false
+}
+
+func (n *noopIncidentNotifier) HasEscalated() bool {
+	return false
+}
+
+func (n *noopIncidentNotifier) LastEscalationSkipReason() string {
+	return ""
 }

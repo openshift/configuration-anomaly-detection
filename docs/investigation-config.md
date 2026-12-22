@@ -100,7 +100,7 @@ Only run an investigation on AWS clusters in `ready` state:
 
 ```yaml
 alerts:
-  - alert_title: "MustGather"
+  - alert_title: "InsightsOperatorDown"
     when:
       and:
         - field: CloudProvider
@@ -111,8 +111,10 @@ alerts:
           values: ["ready"]
     investigations:
       - precheck
-      - mustgather
+      - insightsoperatordown
 ```
+
+Note: do not add `mustgather` to alert chains. Must-gathers are collected by the dedicated sampled collector (see `interceptor/README.md`), which skips any alert whose chain already contains `mustgather`. The only intended chain entry is the legacy `CreateMustGather` alert, which is being retired.
 
 Exclude a specific cluster:
 

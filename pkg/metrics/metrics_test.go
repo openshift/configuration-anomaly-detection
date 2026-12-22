@@ -69,6 +69,7 @@ func TestMustGatherAttempt_EmitsOncePerAttempt(t *testing.T) {
 		"source":     "sampled",
 		"alert_type": "chgm",
 		"product":    "ROSA HCP",
+		"phase":      MustGatherPhaseStarted,
 	}, outcomes[0].labels)
 }
 
@@ -98,6 +99,73 @@ func TestMustGatherAttempt_EmptyLabelsAreUnknown(t *testing.T) {
 	require.Len(t, outcomes, 1)
 	assert.Equal(t, "unknown", outcomes[0].labels["source"])
 	assert.Equal(t, "unknown", outcomes[0].labels["alert_type"])
+	assert.Equal(t, MustGatherPhaseStarted, outcomes[0].labels["phase"])
+}
+
+func TestMustGatherPage(t *testing.T) {
+	resetAll()
+	t.Cleanup(resetAll)
+
+	Inc(MustGatherPage, "gather_failed", MustGatherSourceSampled, "chgm", "ROSA classic")
+	got := samples(t, MustGatherPage)
+	require.Len(t, got, 1)
+	assert.Equal(t, 1.0, got[0].value)
+	assert.Equal(t, "gather_failed", got[0].labels["reason"])
+	assert.Equal(t, "sampled", got[0].labels["source"])
+	assert.Equal(t, "chgm", got[0].labels["alert_type"])
+	assert.Equal(t, "ROSA classic", got[0].labels["product"])
+}
+
+func TestMustGatherPageFailed(t *testing.T) {
+	resetAll()
+	t.Cleanup(resetAll)
+
+	Inc(MustGatherPageFailed, MustGatherPageStatusSkipped, "gather_failed", MustGatherSourceSampled, "chgm", "ROSA classic")
+	got := samples(t, MustGatherPageFailed)
+	require.Len(t, got, 1)
+	assert.Equal(t, 1.0, got[0].value)
+	assert.Equal(t, "skipped", got[0].labels["status"])
+	assert.Equal(t, "gather_failed", got[0].labels["reason"])
+}
+
+func TestRecordMustGatherSkipOnlyRecordsOutcome(t *testing.T) {
+	resetAll()
+	t.Cleanup(resetAll)
+
+	RecordMustGatherSkip(MustGatherSourceSampled, "chgm", "ROSA classic", "hcp_disabled")
+	assert.Empty(t, samples(t, MustGatherStarted))
+	outcomes := samples(t, MustGatherOutcome)
+	require.Len(t, outcomes, 1)
+	assert.Equal(t, 1.0, outcomes[0].value)
+	assert.Equal(t, MustGatherStatusSkipped, outcomes[0].labels["status"])
+	assert.Equal(t, "hcp_disabled", outcomes[0].labels["reason"])
+	assert.Equal(t, MustGatherPhaseGate, outcomes[0].labels["phase"])
+}
+
+func TestMustGatherFailureNotified(t *testing.T) {
+	resetAll()
+	t.Cleanup(resetAll)
+
+	Inc(MustGatherFailureNotified, MustGatherNotifyStatusNoted, "gather_failed", MustGatherSourceSampled, "chgm", "ROSA classic")
+	got := samples(t, MustGatherFailureNotified)
+	require.Len(t, got, 1)
+	assert.Equal(t, 1.0, got[0].value)
+	assert.Equal(t, "noted", got[0].labels["status"])
+	assert.Equal(t, "gather_failed", got[0].labels["reason"])
+}
+
+func TestMustGatherLockFailed(t *testing.T) {
+	resetAll()
+	t.Cleanup(resetAll)
+
+	Inc(MustGatherLockFailed, MustGatherLockReasonForbidden, MustGatherSourceLegacy, "mustgather", "ROSA classic")
+	got := samples(t, MustGatherLockFailed)
+	require.Len(t, got, 1)
+	assert.Equal(t, 1.0, got[0].value)
+	assert.Equal(t, "forbidden", got[0].labels["reason"])
+	assert.Equal(t, "legacy", got[0].labels["source"])
+	assert.Equal(t, "mustgather", got[0].labels["alert_type"])
+	assert.Equal(t, "ROSA classic", got[0].labels["product"])
 }
 
 // fakeGateway records the bodies pushed to it and answers with the given status.
