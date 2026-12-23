@@ -9,7 +9,7 @@
 # tarball and verified against OC_HASH in a Hummingbird builder stage. tar/gzip
 # are build-only dependencies of that stage; only the finished oc binary is
 # copied into the runner.
-FROM registry.access.redhat.com/hi/core-runtime:2.43-openssl-fips-builder@sha256:851424d4fd342a87d1a05b119afab0001a1c8b0432c3a51acf5641841862f18b as oc-fetcher
+FROM registry.access.redhat.com/hi/core-runtime:2.43-openssl-fips-builder@sha256:580294da4d02aa33fc567daac328b89c9939be39ce42848df4e0a1fa2aef0ffe as oc-fetcher
 ARG OC_VERSION=4.22.21
 ARG OC_HASH=daa18c99d81ff3e8e2e2f5f27289d9ed46ca7fa03b04734a63cbdb3f33af022f
 USER root
@@ -33,7 +33,7 @@ RUN make CGO_ENABLED=0 build-interceptor-release
 
 # Distinct hardened runtime base; digest-pinned, tag kept as documentation of
 # the version stream. Distroless: no package manager, no shell.
-FROM registry.access.redhat.com/hi/core-runtime:2.43-openssl-fips@sha256:77e281a1c4ec7de446fa2d3f27ed013a989f68172b086427845119470fb396ff as runner
+FROM registry.access.redhat.com/hi/core-runtime:2.43-openssl-fips@sha256:d710af823cc34b5a6c08404058b194756ad45eb468f1c35dcb360365ae70725b as runner
 
 COPY --from=builder /opt/bin/cadctl /bin/cadctl
 COPY --from=builder /opt/bin/interceptor /bin/interceptor
