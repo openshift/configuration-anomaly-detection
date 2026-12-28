@@ -76,7 +76,13 @@ func PullSecret(k8sClient k8sclient.Client, ocmConn *sdk.Connection, userID, ocm
 	confirmedIssue := !emailValidation.IsValid
 	if !confirmedIssue {
 		for _, rr := range registryResults {
-			if rr.Error == nil && (!rr.EmailMatch || !rr.TokenMatch) {
+			// Email mismatch is confirmed whenever the check ran (EmailCluster is set),
+			// even if a later token decode error also set rr.Error.
+			if rr.EmailCluster != "" && !rr.EmailMatch {
+				confirmedIssue = true
+				break
+			}
+			if rr.Error == nil && !rr.TokenMatch {
 				confirmedIssue = true
 				break
 			}
