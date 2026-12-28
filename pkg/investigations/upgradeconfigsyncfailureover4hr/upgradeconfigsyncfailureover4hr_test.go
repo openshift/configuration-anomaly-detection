@@ -25,6 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const prodOCMURL = "https://api.openshift.com"
@@ -366,7 +367,7 @@ var _ = Describe("Run", func() {
 				To(ConsistOf(ContainSubstring("Pull secret is valid")), "a valid pull secret should escalate once, saying the pull secret is valid")
 		})
 
-		It("should escalate when pull secret email mismatches", func() {
+		It("should send service log and silence when pull secret email mismatches", func() {
 			withObjects(
 				newMUOConfigMap(map[string]string{muoConfigKey: muoOCMConfig(ocmServer.URL)}),
 				testutil.NewPullSecret("wrong@example.com"),
@@ -374,11 +375,11 @@ var _ = Describe("Run", func() {
 
 			result, err := inv.Run(r)
 			Expect(err).NotTo(HaveOccurred(), "Run should report a pull secret mismatch through actions, not an error")
-			Expect(testutil.EscalationReasons(result.Actions)).
-				To(ConsistOf(ContainSubstring("Pull secret issue detected")), "a pull secret email mismatch should escalate once, reporting a pull secret issue")
+			Expect(hasServiceLogAction(result.Actions)).To(BeTrue(), "a pull secret email mismatch should send a service log")
+			Expect(hasSilenceAction(result.Actions)).To(BeTrue(), "a pull secret email mismatch should silence the incident")
 		})
 
-		It("should escalate without silencing and keep MUO findings when pull secret is missing", func() {
+		It("should escalate with MUO findings when pull secret is also missing", func() {
 			withObjects(
 				newMUOConfigMap(map[string]string{muoConfigKey: muoOCMConfig("https://wrong.example.com")}),
 				nil,
@@ -386,19 +387,41 @@ var _ = Describe("Run", func() {
 
 			result, err := inv.Run(r)
 			Expect(err).NotTo(HaveOccurred(), "Run should escalate with the MUO findings instead of returning an error")
-			Expect(hasEscalateAction(result.Actions)).To(BeTrue(), "MUO findings should escalate even if pull secret validation fails")
+			Expect(hasEscalateAction(result.Actions)).To(BeTrue(), "MUO findings should escalate even if pull secret is missing")
 			Expect(hasSilenceAction(result.Actions)).To(BeFalse(), "MUO findings should not silence the incident")
 		})
 
-		It("should return an infrastructure error when pull secret is missing and MUO is healthy", func() {
+		It("should send service log and silence when pull secret is not found and MUO is healthy", func() {
 			withObjects(
 				newMUOConfigMap(map[string]string{muoConfigKey: muoOCMConfig(ocmServer.URL)}),
 				nil,
 			)
 
-			_, err := inv.Run(r)
-			Expect(err).To(HaveOccurred(), "Run should return an error so the controller retries")
-			Expect(err.Error()).To(ContainSubstring("Pull secret"), "the error should mention the pull secret failure")
+			result, err := inv.Run(r)
+			Expect(err).NotTo(HaveOccurred(), "Run should not fail when pull secret is missing and MUO is healthy")
+			Expect(hasServiceLogAction(result.Actions)).To(BeTrue(), "a missing pull secret should send a service log")
+			Expect(hasSilenceAction(result.Actions)).To(BeTrue(), "a missing pull secret should silence the incident")
+			Expect(hasEscalateAction(result.Actions)).To(BeFalse(), "a missing pull secret should not escalate when MUO is healthy")
+		})
+
+		It("should escalate when pull secret read fails with non-NotFound error", func() {
+			cm := newMUOConfigMap(map[string]string{muoConfigKey: muoOCMConfig(ocmServer.URL)})
+			r.Resources.K8sClient = fake.NewClientBuilder().
+				WithScheme(testutil.NewCoreScheme()).
+				WithObjects(cm).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+						if key.Name == "pull-secret" {
+							return fmt.Errorf("connection refused")
+						}
+						return c.Get(ctx, key, obj, opts...)
+					},
+				}).Build()
+
+			result, err := inv.Run(r)
+			Expect(err).NotTo(HaveOccurred(), "Run should not fail on k8s API error")
+			Expect(hasEscalateAction(result.Actions)).To(BeTrue(), "a k8s API error should escalate")
+			Expect(hasServiceLogAction(result.Actions)).To(BeFalse(), "a k8s API error should not send a service log")
 		})
 	})
 })
