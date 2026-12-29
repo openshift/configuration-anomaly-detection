@@ -495,7 +495,7 @@ func TestInfraClusterExecutor_InterceptsLimitedSupportAndSilence(t *testing.T) {
 	assert.True(t, backplaneExecuted, "Backplane report should pass through")
 }
 
-func TestInfraClusterExecutor_UncertainAllowsSilence(t *testing.T) {
+func TestInfraClusterExecutor_UncertainBlocksSilence(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -505,6 +505,7 @@ func TestInfraClusterExecutor_UncertainAllowsSilence(t *testing.T) {
 	logger := zap.NewNop().Sugar()
 
 	mockPDClient.EXPECT().AddNote(gomock.Any()).Return(nil)
+	mockPDClient.EXPECT().EscalateIncident().Return(nil)
 
 	inner := NewWebhookExecutor(mockOCMClient, mockPDClient, mockBPClient, logger)
 	exec := NewInfraClusterExecutor(inner, logger, true)
@@ -523,7 +524,7 @@ func TestInfraClusterExecutor_UncertainAllowsSilence(t *testing.T) {
 
 	err := exec.Execute(context.Background(), input)
 	assert.NoError(t, err)
-	assert.True(t, silenceExecuted, "Silence must run when infrastructure status is uncertain")
+	assert.False(t, silenceExecuted, "Silence must be intercepted when infrastructure status is uncertain")
 }
 
 func TestInfraClusterExecutor_UncertainSilenceWithInterceptedAction(t *testing.T) {
@@ -539,7 +540,7 @@ func TestInfraClusterExecutor_UncertainSilenceWithInterceptedAction(t *testing.T
 			mockBPClient := &bpmock.MockClient{}
 			logger := zap.NewNop().Sugar()
 
-			mockPDClient.EXPECT().AddNote(gomock.Any()).Return(nil).Times(2)
+			mockPDClient.EXPECT().AddNote(gomock.Any()).Return(nil)
 			mockPDClient.EXPECT().EscalateIncident().Return(nil)
 
 			inner := NewWebhookExecutor(mockOCMClient, mockPDClient, mockBPClient, logger)
@@ -560,7 +561,7 @@ func TestInfraClusterExecutor_UncertainSilenceWithInterceptedAction(t *testing.T
 			})
 			assert.NoError(t, err)
 			assert.False(t, lsExecuted, "LimitedSupport must stay blocked when uncertain")
-			assert.True(t, silenceExecuted, "Silence passes through even when another action escalates")
+			assert.False(t, silenceExecuted, "Silence must be intercepted when infrastructure status is uncertain")
 		})
 	}
 }
