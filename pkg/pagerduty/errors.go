@@ -5,6 +5,10 @@ import (
 	"fmt"
 )
 
+// ErrClusterIDNotFound means the incident's alerts were read successfully
+// but none contained a usable cluster ID.
+var ErrClusterIDNotFound = errors.New("could not find a clusterID in the given alerts")
+
 // InvalidTokenError wraps the PagerDuty token invalid error
 type InvalidTokenError struct {
 	Err error

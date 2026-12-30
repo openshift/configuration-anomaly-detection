@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	ocmmock "github.com/openshift/configuration-anomaly-detection/pkg/ocm/mock"
+	"github.com/openshift/configuration-anomaly-detection/pkg/pagerduty"
 	pdmock "github.com/openshift/configuration-anomaly-detection/pkg/pagerduty/mock"
 	"go.uber.org/mock/gomock"
 )
@@ -135,73 +136,58 @@ func TestReassignToOrgEscalationPolicy(t *testing.T) {
 	}
 }
 
-func TestClusterExists(t *testing.T) {
-	tests := []struct {
+func TestCheckAICluster(t *testing.T) {
+	for _, tt := range []struct {
 		name           string
-		clusterID      string
 		clusterIDErr   error
 		clusterInfoErr error
-		expectContinue *bool // nil means we expect no response (success)
+		wantEscalation bool
+		wantPipeline   bool
 	}{
 		{
-			name:           "scenario 1: RetrieveClusterID fails — short-circuit Continue:false",
-			clusterIDErr:   errors.New("no cluster ID found"),
-			expectContinue: boolPtr(false),
+			name:           "clusterless alert requests guarded escalation",
+			clusterIDErr:   pagerduty.ErrClusterIDNotFound,
+			wantEscalation: true,
 		},
 		{
-			name:           "scenario 2: RetrieveClusterID ok but GetClusterInfo fails — short-circuit Continue:false",
-			clusterID:      "cluster-abc",
+			name:         "PagerDuty read failure leaves escalation to the timer",
+			clusterIDErr: errors.New("failed to list alerts"),
+		},
+		{
+			name:           "OCM failure stops the pipeline without escalating",
 			clusterInfoErr: errors.New("cluster not found in OCM"),
-			expectContinue: boolPtr(false),
 		},
 		{
-			name:           "scenario 3: both succeed — nil response, clusterID returned",
-			clusterID:      "cluster-abc",
-			expectContinue: nil,
+			name:         "verified cluster allows AI investigation",
+			wantPipeline: true,
 		},
-	}
-
-	for _, tt := range tests {
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctrl := gomock.NewController(t)
-			defer ctrl.Finish()
-
 			mockPD := pdmock.NewMockClient(ctrl)
 			mockOCM := ocmmock.NewMockClient(ctrl)
 
-			// Setup expectations
 			if tt.clusterIDErr != nil {
-				mockPD.EXPECT().RetrieveClusterID().Return("", tt.clusterIDErr).Times(1)
+				mockPD.EXPECT().RetrieveClusterID().Return("", tt.clusterIDErr)
 			} else {
-				mockPD.EXPECT().RetrieveClusterID().Return(tt.clusterID, nil).Times(1)
-				if tt.clusterInfoErr != nil {
-					mockOCM.EXPECT().GetClusterInfo(tt.clusterID).Return(nil, tt.clusterInfoErr).Times(1)
-				} else {
-					mockOCM.EXPECT().GetClusterInfo(tt.clusterID).Return(nil, nil).Times(1)
-				}
+				mockPD.EXPECT().RetrieveClusterID().Return("cluster-abc", nil)
+				mockOCM.EXPECT().GetClusterInfo("cluster-abc").Return(nil, tt.clusterInfoErr)
+			}
+			if tt.wantEscalation {
+				mockPD.EXPECT().EscalateIncidentWithNote(gomock.Any()).Return(nil)
 			}
 
-			// Execute
-			resp := clusterExists(mockPD, mockOCM)
-
-			// Assert response
-			if tt.expectContinue == nil {
+			resp := checkAICluster(mockPD, mockOCM)
+			if tt.wantPipeline {
 				if resp != nil {
-					t.Errorf("validateCluster() resp = %+v, want nil", resp)
+					t.Errorf("expected AI investigation, got %+v", resp)
 				}
-			} else {
-				if resp == nil {
-					t.Fatal("validateCluster() resp = nil, want non-nil")
-				}
-				if resp.Continue != *tt.expectContinue {
-					t.Errorf("validateCluster() resp.Continue = %v, want %v", resp.Continue, *tt.expectContinue)
-				}
+			} else if resp == nil || resp.Continue {
+				t.Errorf("expected pipeline to stop, got %+v", resp)
 			}
 		})
 	}
 }
-
-func boolPtr(b bool) *bool { return &b }
 
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && stringContains(s, substr)
