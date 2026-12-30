@@ -9,6 +9,7 @@ import (
 	operatorv1 "github.com/openshift/api/operator/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	certsv1 "k8s.io/api/certificates/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -48,6 +49,10 @@ func initScheme() (*runtime.Scheme, error) {
 
 	if err := policyv1.AddToScheme(scheme); err != nil {
 		return nil, fmt.Errorf("unable to add policy/v1 scheme: %w", err)
+	}
+
+	if err := coordinationv1.AddToScheme(scheme); err != nil {
+		return nil, fmt.Errorf("unable to add coordination.k8s.io/v1 scheme: %w", err)
 	}
 
 	if err := operatorv1.Install(scheme); err != nil {

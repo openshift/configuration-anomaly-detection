@@ -17,6 +17,7 @@ limitations under the License.
 package cmd
 
 import (
+	"github.com/openshift/configuration-anomaly-detection/cadctl/cmd/collector"
 	"github.com/openshift/configuration-anomaly-detection/cadctl/cmd/investigate"
 	"github.com/openshift/configuration-anomaly-detection/cadctl/cmd/manual"
 	"github.com/openshift/configuration-anomaly-detection/pkg/logging"
@@ -39,6 +40,12 @@ func Execute() {
 		logging.Fatal(err)
 	}
 	rootCmd.AddCommand(c)
+
+	collectorCmd, err := collector.NewCollectorCmd()
+	if err != nil {
+		logging.Fatal(err)
+	}
+	rootCmd.AddCommand(collectorCmd)
 
 	err = rootCmd.Execute()
 	metrics.Push()

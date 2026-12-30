@@ -1,5 +1,11 @@
 name: mustgather
 rbac:
+  roles:
+    - namespace: "default"
+      rules:
+        - apiGroups: ["coordination.k8s.io"]
+          resources: ["leases"]
+          verbs: ["create", "get", "update", "delete"]
   clusterRoleRules:
     - verbs:
         - "get"
@@ -123,6 +129,12 @@ customerDataAccess: true
 managementClusterRbac:
   rbac:
     clusterRoleRules:
+      - verbs:
+          - "list"
+        apiGroups:
+          - ""
+        resources:
+          - "namespaces"
       - verbs:
           - "get"
           - "list"

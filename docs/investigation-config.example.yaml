@@ -137,10 +137,6 @@ alerts:
       - precheck
       - ccam
       - chgm
-      - name: mustgather
-        when:
-          operator: sample
-          values: ["0.10"]
 
   # Cluster Provisioning Delay
   - alert_title: "ClusterProvisioningDelay -"
@@ -254,7 +250,10 @@ alerts:
       - ccam
       - cannotretrieveupdatessre
 
-  # Mustgather (standalone, with AWS-only alert-level filter)
+  # Mustgather (legacy CreateMustGather alert, with AWS-only alert-level filter).
+  # Being retired in favour of the sampled collector. Keep this entry until the
+  # alert no longer reaches PagerDuty, otherwise it is escalated as unmapped.
+  # Do not add mustgather to other alert chains (see interceptor/README.md).
   - alert_title: "MustGather"
     name: mustgather
     when:

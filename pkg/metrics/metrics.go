@@ -26,6 +26,10 @@ func pushedCollectors() []*prometheus.CounterVec {
 		MustGatherPerformed,
 		MustGatherStarted,
 		MustGatherOutcome,
+		MustGatherPage,
+		MustGatherPageFailed,
+		MustGatherFailureNotified,
+		MustGatherLockFailed,
 		EtcdDatabaseAnalysis,
 		EtcdSnapshotCleanup,
 		ManualInvestigationStarted,
@@ -88,6 +92,7 @@ const (
 	actionTypeLabel      = "action_type"
 	reasonLabel          = "reason"
 	sourceLabel          = "source"
+	phaseLabel           = "phase"
 )
 
 // Values for the source label of the must-gather attempt metrics.
@@ -107,6 +112,34 @@ const (
 	MustGatherStatusSuccess = "success"
 	MustGatherStatusFailed  = "failed"
 	MustGatherStatusSkipped = "skipped"
+)
+
+// Values for the phase label of MustGatherOutcome. Gate skips never enter the
+// collection phase and therefore have no matching MustGatherStarted entry.
+const (
+	MustGatherPhaseStarted = "started"
+	MustGatherPhaseGate    = "gate"
+)
+
+// Values for the status label of MustGatherPageFailed.
+const (
+	MustGatherPageStatusSkipped = "skipped"
+	MustGatherPageStatusError   = "error"
+)
+
+// Values for the status label of MustGatherFailureNotified.
+const (
+	MustGatherNotifyStatusNoted = "noted"
+	MustGatherNotifyStatusError = "error"
+)
+
+// Values for the reason label of MustGatherLockFailed.
+const (
+	MustGatherLockReasonForbidden    = "forbidden"
+	MustGatherLockReasonUnauthorized = "unauthorized"
+	MustGatherLockReasonTimeout      = "timeout"
+	MustGatherLockReasonUnavailable  = "unavailable"
+	MustGatherLockReasonOther        = "other"
 )
 
 var (
@@ -158,8 +191,8 @@ var (
 			Help: "counts the total number of must-gathers performed",
 		}, []string{alertTypeLabel, mustgatherLabel})
 	// MustGatherStarted counts must-gather attempts entering the collection phase.
-	// Use together with MustGatherOutcome: started - outcomes are attempts that
-	// never finished (e.g. OOM-killed or timed out pods).
+	// Use together with MustGatherOutcome{phase="started"}: started minus those
+	// outcomes are attempts that never finished (e.g. OOM-killed or timed out pods).
 	MustGatherStarted = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace, Subsystem: subsystemInvestigate,
@@ -167,12 +200,45 @@ var (
 			Help: "counts must-gather attempts that entered the collection phase",
 		}, []string{sourceLabel, alertTypeLabel, mustgatherLabel})
 	// MustGatherOutcome counts the final outcome of must-gather attempts.
+	// phase="started" entries have a matching MustGatherStarted entry;
+	// phase="gate" entries are pre-collection skips.
 	MustGatherOutcome = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace, Subsystem: subsystemInvestigate,
 			Name: "must_gather_outcome_total",
-			Help: "counts must-gather attempt outcomes by status and reason",
+			Help: "counts must-gather attempt outcomes by status, reason, and phase",
+		}, []string{statusLabel, reasonLabel, sourceLabel, alertTypeLabel, mustgatherLabel, phaseLabel})
+	// MustGatherPage counts must-gather failure pages emitted by the collector.
+	MustGatherPage = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: subsystemInvestigate,
+			Name: "must_gather_page_total",
+			Help: "counts must-gather failure pages by reason",
+		}, []string{reasonLabel, sourceLabel, alertTypeLabel, mustgatherLabel})
+	// MustGatherPageFailed counts must-gather failure pages that could not be
+	// emitted because PagerDuty rejected the escalation or the guard skipped it.
+	MustGatherPageFailed = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: subsystemInvestigate,
+			Name: "must_gather_page_failed_total",
+			Help: "counts must-gather failure pages that were not emitted",
 		}, []string{statusLabel, reasonLabel, sourceLabel, alertTypeLabel, mustgatherLabel})
+	// MustGatherFailureNotified counts note-only must-gather failure
+	// notifications, the default collector behavior.
+	MustGatherFailureNotified = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: subsystemInvestigate,
+			Name: "must_gather_failure_notified_total",
+			Help: "counts must-gather failure notes by delivery status",
+		}, []string{statusLabel, reasonLabel, sourceLabel, alertTypeLabel, mustgatherLabel})
+	// MustGatherLockFailed counts classic-cluster lock acquisition failures.
+	// The reason distinguishes persistent RBAC problems from transient API errors.
+	MustGatherLockFailed = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: subsystemInvestigate,
+			Name: "must_gather_lock_failed_total",
+			Help: "counts must-gather lock acquisition failures by reason",
+		}, []string{reasonLabel, sourceLabel, alertTypeLabel, mustgatherLabel})
 	// EtcdDatabaseAnalysis tracks etcddatabasequotalowspace investigation outcomes
 	EtcdDatabaseAnalysis = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
